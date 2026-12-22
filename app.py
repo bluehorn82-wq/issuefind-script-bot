@@ -19,23 +19,31 @@ with st.sidebar:
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 MODEL_NAME = "gemini-3.5-flash-lite"
 
-def build_google_rss(query=None):
-    host = "https://google.com"
-    if query:
-        return f"https://{host}/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
-    return f"https://{host}/rss?hl=ko&gl=KR&ceid=KR:ko"
-
-def build_yna_rss():
-    host = "www.yna.co.kr"
-    return f"https://{host}/rss/news.xml"
-
-CATEGORY_QUERIES = {
-    "🔥 종합 (전체 핫이슈)": None,
-    "💰 경제 / 재테크 / 부동산": "경제 OR 부동산 OR 증시 OR 금리",
-    "💻 IT / 과학 / 인공지능": "인공지능 OR AI OR 삼성전자 OR 애플",
-    "🏛️ 사회 / 생활 / 사건사고": "사회 OR 사건 OR 날씨 OR 정책",
-    "🎬 연예 / 대중문화": "연예 OR 드라마 OR 영화 OR 아이돌",
-    "⚽ 스포츠": "프로야구 OR 축구 OR 손흥민 OR 올림픽"
+CATEGORY_MAP = {
+    "🔥 종합 (전체 핫이슈)": {
+        "google": "https://google.com",
+        "yna": "https://yna.co.kr"
+    },
+    "💰 경제 / 재테크 / 부동산": {
+        "google": "https://google.com" + urllib.parse.quote("경제") + "&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": "https://yna.co.kr"
+    },
+    "💻 IT / 과학 / 인공지능": {
+        "google": "https://google.com" + urllib.parse.quote("인공지능") + "&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": "https://yna.co.kr"
+    },
+    "🏛️ 사회 / 생활 / 사건사고": {
+        "google": "https://google.com" + urllib.parse.quote("사회") + "&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": "https://yna.co.kr"
+    },
+    "🎬 연예 / 대중문화": {
+        "google": "https://google.com" + urllib.parse.quote("연예") + "&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": "https://yna.co.kr"
+    },
+    "⚽ 스포츠": {
+        "google": "https://google.com" + urllib.parse.quote("스포츠") + "&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": "https://yna.co.kr"
+    }
 }
 
 def parse_feed(url, limit=12):
@@ -46,23 +54,17 @@ def parse_feed(url, limit=12):
 
 def fetch_category_news(category_name):
     google_list, korea_list = [], []
-    query = CATEGORY_QUERIES[category_name]
+    urls = CATEGORY_MAP[category_name]
 
-    if query is None:
-        try:
-            google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(build_google_rss(), limit=12)]
-        except Exception:
-            pass
-        try:
-            korea_list = parse_feed(build_yna_rss(), limit=12)
-        except Exception:
-            pass
-    else:
-        try:
-            all_items = [t.rsplit(" - ", 1)[0] for t in parse_feed(build_google_rss(query), limit=20)]
-            google_list, korea_list = all_items[:10], all_items[10:20]
-        except Exception:
-            pass
+    try:
+        google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(urls["google"], limit=12)]
+    except Exception:
+        pass
+
+    try:
+        korea_list = parse_feed(urls["yna"], limit=12)
+    except Exception:
+        pass
 
     return google_list, korea_list
 
@@ -80,7 +82,8 @@ def extract_top10_keywords(api_key, category_name, news_list):
     clean_text = re.sub(r"[\n\r\d\.\-\*]", " ", response.text.strip())
     return [kw.strip() for kw in clean_text.split(",") if 1 <= len(kw.strip()) <= 15][:10]
 def fetch_keyword_articles(keyword):
-    res = requests.get(build_google_rss(keyword), headers=HEADERS, timeout=10)
+    search_url = "https://google.com" + urllib.parse.quote(keyword) + "&hl=ko&gl=KR&ceid=KR:ko"
+    res = requests.get(search_url, headers=HEADERS, timeout=10)
     res.encoding = "utf-8"
     soup = BeautifulSoup(res.text, "html.parser")
     combined = []
@@ -123,7 +126,7 @@ for key, default in [("trends", []), ("breaking", []), ("top10_keywords", []), (
         st.session_state[key] = default
 
 st.header("1단계: 분야 선택 & 핵심 키워드 TOP 10 추출")
-selected_category = st.selectbox("분야 선택:", list(CATEGORY_QUERIES.keys()))
+selected_category = st.selectbox("분야 선택:", list(CATEGORY_MAP.keys()))
 
 if st.button(f"🔄 [{selected_category}] 뉴스 수집 및 키워드 10개 뽑기", type="primary"):
     if not API_KEY:
