@@ -17,7 +17,7 @@ with st.sidebar:
         API_KEY = st.text_input("Gemini API 키:", type="password").strip()
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 def ask_gemini(api_key, prompt):
     client = genai.Client(api_key=api_key)
