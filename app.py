@@ -25,42 +25,37 @@ HEADERS = {
 }
 MODEL_NAME = "gemini-3.5-flash-lite"
 
-# 2. 분야별 공식 RSS 전체 경로 매핑 (경로 잘림 원천 방지)
-G_BASE = "https://google.com"
-G_TAIL = "?hl=ko&gl=KR&ceid=KR:ko"
-Y_BASE = "https://yna.co.kr"
-S_BASE = "https://sbs.co.kr"
-
+# 2. 분야별 공식 RSS 전체 경로 매핑 (아까 잘 되던 메인 엔진 + 분야별 토픽)
 CATEGORY_FEEDS = {
     "🔥 종합 (전체 핫이슈)": {
-        "google": f"{G_BASE}{G_TAIL}",
-        "korea": f"{Y_BASE}/news.xml",
-        "backup": f"{S_BASE}01"
+        "google": "https://google.com",
+        "korea": "https://yna.co.kr",
+        "query": "속보 OR 주요뉴스"
     },
     "💰 경제 / 재테크 / 부동산": {
-        "google": f"{G_BASE}/headlines/section/topic/BUSINESS{G_TAIL}",
-        "korea": f"{Y_BASE}/economy.xml",
-        "backup": f"{S_BASE}02"
+        "google": "https://google.com",
+        "korea": "https://yna.co.kr",
+        "query": "경제 OR 부동산 OR 주식"
     },
     "💻 IT / 과학 / 인공지능": {
-        "google": f"{G_BASE}/headlines/section/topic/TECHNOLOGY{G_TAIL}",
-        "korea": f"{Y_BASE}/industry.xml",
-        "backup": f"{S_BASE}08"
+        "google": "https://google.com",
+        "korea": "https://yna.co.kr",
+        "query": "인공지능 OR IT OR 스마트폰"
     },
     "🏛️ 사회 / 생활 / 사건사고": {
-        "google": f"{G_BASE}/headlines/section/topic/NATION{G_TAIL}",
-        "korea": f"{Y_BASE}/society.xml",
-        "backup": f"{S_BASE}03"
+        "google": "https://google.com",
+        "korea": "https://yna.co.kr",
+        "query": "사회 OR 사건 OR 날씨"
     },
     "🎬 연예 / 대중문화": {
-        "google": f"{G_BASE}/headlines/section/topic/ENTERTAINMENT{G_TAIL}",
-        "korea": f"{Y_BASE}/entertainment.xml",
-        "backup": f"{S_BASE}14"
+        "google": "https://google.com",
+        "korea": "https://yna.co.kr",
+        "query": "연예 OR 드라마 OR 영화"
     },
     "⚽ 스포츠": {
-        "google": f"{G_BASE}/headlines/section/topic/SPORTS{G_TAIL}",
-        "korea": f"{Y_BASE}/sports.xml",
-        "backup": f"{S_BASE}09"
+        "google": "https://google.com",
+        "korea": "https://yna.co.kr",
+        "query": "프로야구 OR 축구 OR 손흥민"
     }
 }
 
@@ -83,19 +78,24 @@ def fetch_category_news(category_name):
     google_list = []
     korea_list = []
 
+    # ① 구글 뉴스 해당 분야 RSS
     try:
         google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(feeds["google"], limit=12)]
     except Exception:
         pass
 
+    # ② 연합뉴스 해당 분야 RSS
     try:
         korea_list = parse_feed(feeds["korea"], limit=12)
     except Exception:
         pass
 
+    # ③ 만약 토픽 URL이 일시 지연되면 검증된 구글 검색 RSS로 자동 백업
     if not google_list and not korea_list:
         try:
-            korea_list = parse_feed(feeds["backup"], limit=12)
+            enc_q = urllib.parse.quote(feeds["query"])
+            backup_url = f"https://google.com{enc_q}&hl=ko&gl=KR&ceid=KR:ko"
+            google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(backup_url, limit=15)]
         except Exception:
             pass
 
@@ -129,7 +129,7 @@ def fetch_keyword_articles(keyword):
     combined = []
 
     try:
-        g_url = f"{G_BASE}/search?q={enc_text}&hl=ko&gl=KR&ceid=KR:ko"
+        g_url = f"https://google.com{enc_text}&hl=ko&gl=KR&ceid=KR:ko"
         res = requests.get(g_url, headers=HEADERS, timeout=10)
         res.encoding = "utf-8"
         soup = BeautifulSoup(res.text, "html.parser")
@@ -183,7 +183,6 @@ def generate_5min_script(api_key, category_name, keyword, news_context):
         parts = full_text.split("===PURE_SCRIPT_START===")
         guide_part = parts[0].strip()
         pure_part = parts[1].strip()
-        # 혹시 남은 대괄호 지시문 제거
         pure_part = re.sub(r"\[.*?\]", "", pure_part).strip()
     else:
         guide_part = full_text
