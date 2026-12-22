@@ -17,7 +17,20 @@ with st.sidebar:
         API_KEY = st.text_input("Gemini API 키:", type="password").strip()
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-MODEL_NAME = "gemini-3.5-flash-lite"
+MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+
+def ask_gemini(api_key, prompt):
+    client = genai.Client(api_key=api_key)
+    last_err = None
+    for m in MODELS:
+        try:
+            res = client.models.generate_content(model=m, contents=prompt)
+            return res.text
+        except Exception as e:
+            last_err = e
+            continue
+    raise last_err
+
 
 # 경로가 잘리지 않도록 분리 조립
 G_HOST = "news" + ".google.com"
