@@ -8,29 +8,35 @@ from google import genai
 st.set_page_config(page_title="유튜브 5분 핫이슈 대본 생성기", page_icon="🎬", layout="wide")
 
 # ==========================================
-# 1. Streamlit Cloud Secrets에서 API 키 자동 로드
+# 1. Secrets에서 API 키 불러오기
 # ==========================================
-try:
-    API_KEY = st.secrets["GEMINI_API_KEY"].strip()
-except Exception:
-    API_KEY = ""
+API_KEY = ""
+if "GEMINI_API_KEY" in st.secrets:
+    API_KEY = str(st.secrets["GEMINI_API_KEY"]).strip()
+
+with st.sidebar:
+    st.header("🔑 API 설정")
+    if API_KEY:
+        st.success("✅ 서버 금고(Secrets)에 API 키가 정상 연결되었습니다.")
+    else:
+        API_KEY = st.text_input("Gemini API 키를 입력하세요:", type="password").strip()
+        st.info("Secrets 설정이 안 되어 있을 때만 여기에 입력하세요.")
 
 HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
 MODEL_NAME = "gemini-3.5-flash-lite"
 
 # ==========================================
-# 2. 실시간 뉴스 수집 & 핵심 키워드 10개 추출 함수
+# 2. 실시간 뉴스 수집 & 키워드 10개 추출 (전체 경로 복원)
 # ==========================================
-def parse_feed(url, limit=15):
+def parse_feed(url, limit=12):
     res = requests.get(url, headers=HEADERS, timeout=10)
-    res.encoding = 'utf-8'
-    soup = BeautifulSoup(res.text, 'html.parser')
-    
+    res.encoding = "utf-8"
+    soup = BeautifulSoup(res.text, "html.parser")
     results = []
-    for item in soup.find_all('item')[:limit]:
-        title_tag = item.find('title')
+    for item in soup.find_all("item")[:limit]:
+        title_tag = item.find("title")
         if title_tag:
             text = title_tag.get_text(strip=True)
             if text:
@@ -41,17 +47,27 @@ def fetch_realtime_trends_and_news():
     trends_list = []
     breaking_list = []
 
+    # ① 구글 뉴스 한국 주요 헤드라인 RSS
     try:
-        g_main_url = "https://google.com"
-        trends_list = [t.rsplit(' - ', 1)[0] for t in parse_feed(g_main_url, limit=12)]
+        g_main_url = "https://" + "https://google.com"
+        trends_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(g_main_url, limit=12)]
     except Exception:
         pass
 
+    # ② 연합뉴스 공식 실시간 전체뉴스 RSS
     try:
-        y_url = "https://yna.co.kr"
+        y_url = "https://" + "www.yna.co.kr/rss/news.xml"
         breaking_list = parse_feed(y_url, limit=12)
     except Exception:
         pass
+
+    # ③ 만약 위 두 곳이 일시 지연될 경우를 대비한 SBS 뉴스 공식 속보 RSS 백업
+    if not trends_list and not breaking_list:
+        try:
+            sbs_url = "https://" + "news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER"
+            breaking_list = parse_feed(sbs_url, limit=12)
+        except Exception:
+            pass
 
     return trends_list, breaking_list
 
@@ -66,34 +82,31 @@ def extract_top10_keywords(api_key, news_list):
     [오늘의 실시간 뉴스 헤드라인 목록]
     {joined_news}
 
-    위 뉴스 헤드라인 목록만을 기반으로, 지금 유튜브 영상으로 만들었을 때 조회수가 가장 잘 나올 **핵심 키워드 10개**를 추출하세요.
-    
-    [엄격한 출력 규칙]
-    - 인사말, 설명, 번호, 줄바꿈을 절대 쓰지 마세요.
-    - 오직 2~6글자 내외의 명사형 키워드 10개만 쉼표(,)로 구분해서 한 줄로 출력하세요.
+    위 뉴스 헤드라인 목록만을 기반으로, 지금 유튜브 영상으로 만들었을 때 조회수가 가장 잘 나올 핵심 키워드 10개를 추출하세요.
+    인사말, 설명, 번호, 줄바꿈을 절대 쓰지 말고 오직 2~6글자 내외의 명사형 키워드 10개만 쉼표(,)로 구분해서 한 줄로 출력하세요.
     """
     response = client.models.generate_content(
         model=MODEL_NAME,
         contents=prompt,
     )
     raw_text = response.text.strip()
-    clean_text = re.sub(r'[\n\r\d\.\-\*]', ' ', raw_text)
-    keywords = [kw.strip() for kw in clean_text.split(',') if 1 <= len(kw.strip()) <= 15]
+    clean_text = re.sub(r"[\n\r\d\.\-\*]", " ", raw_text)
+    keywords = [kw.strip() for kw in clean_text.split(",") if 1 <= len(kw.strip()) <= 15]
     return keywords[:10]
 
 def fetch_keyword_articles(keyword):
     enc_text = urllib.parse.quote(keyword)
     combined = []
 
+    # 구글 뉴스 키워드 검색 RSS
     try:
-        g_url = f"https://google.com{enc_text}&hl=ko&gl=KR&ceid=KR:ko"
+        g_url = "https://" + f"https://google.com{enc_text}&hl=ko&gl=KR&ceid=KR:ko"
         res = requests.get(g_url, headers=HEADERS, timeout=10)
-        res.encoding = 'utf-8'
-        soup = BeautifulSoup(res.text, 'html.parser')
-        
-        for item in soup.find_all('item')[:8]:
-            title_tag = item.find('title')
-            pub_tag = item.find('pubdate')
+        res.encoding = "utf-8"
+        soup = BeautifulSoup(res.text, "html.parser")
+        for item in soup.find_all("item")[:8]:
+            title_tag = item.find("title")
+            pub_tag = item.find("pubdate")
             if title_tag:
                 t_txt = title_tag.get_text(strip=True)
                 p_txt = pub_tag.get_text(strip=True) if pub_tag else ""
@@ -107,7 +120,7 @@ def fetch_keyword_articles(keyword):
     return "\n\n".join(combined)
 
 # ==========================================
-# 3. 5분 유튜브 대본 생성 함수
+# 3. 5분 유튜브 대본 생성
 # ==========================================
 def generate_5min_script(api_key, keyword, news_context):
     client = genai.Client(api_key=api_key)
@@ -118,7 +131,7 @@ def generate_5min_script(api_key, keyword, news_context):
     [수집된 최신 뉴스 자료]
     {news_context}
 
-    이 자료를 바탕으로 유튜브에 업로드할 **5분 분량(공백 포함 약 2,200~2,500자)**의 영상 기획안과 전체 대본을 작성해 주세요.
+    이 자료를 바탕으로 유튜브에 업로드할 5분 분량(공백 포함 약 2,200~2,500자)의 영상 기획안과 전체 대본을 작성해 주세요.
 
     ---
     ### 1. 클릭을 부르는 유튜브 제목 추천 5개
@@ -128,9 +141,9 @@ def generate_5min_script(api_key, keyword, news_context):
     - 10자 이내의 강렬하고 직관적인 카피
 
     ### 3. 5분 영상 전체 내레이션 대본 (Vrew 붙여넣기용)
-    - **말투:** 친근하면서도 신뢰감 있는 구어체 (~했습니다, ~인데요)
-    - **구성:** 오프닝(0:00~0:30 강력한 후킹) -> 본론1(사건 전말) -> 본론2(심층 분석 및 반응) -> 본론3(파급력 및 전망) -> 클로징(핵심 요약 및 댓글 유도)
-    - 각 문단 시작에 `[화면 추천: 검색할 이미지/영상 키워드]`를 표기해 주세요.
+    - 말투: 친근하면서도 신뢰감 있는 구어체 (~했습니다, ~인데요)
+    - 구성: 오프닝(0:00~0:30 강력한 후킹) -> 본론1(사건 전말) -> 본론2(심층 분석 및 반응) -> 본론3(파급력 및 전망) -> 클로징(핵심 요약 및 댓글 유도)
+    - 각 문단 시작에 [화면 추천: 검색할 이미지/영상 키워드]를 표기해 주세요.
     ---
     """
     response = client.models.generate_content(
@@ -144,32 +157,30 @@ def generate_5min_script(api_key, keyword, news_context):
 # ==========================================
 st.title("🎬 실시간 핫이슈 키워드 추출 & 5분 유튜브 대본 생성기")
 
-if not API_KEY:
-    st.error("⚠️ 서버 설정(Secrets)에 GEMINI_API_KEY가 등록되지 않았습니다. 관리자에게 문의하세요.")
-    st.stop()
-
-if 'trends' not in st.session_state:
+if "trends" not in st.session_state:
     st.session_state.trends = []
-if 'breaking' not in st.session_state:
+if "breaking" not in st.session_state:
     st.session_state.breaking = []
-if 'top10_keywords' not in st.session_state:
+if "top10_keywords" not in st.session_state:
     st.session_state.top10_keywords = []
-if 'selected_kw' not in st.session_state:
+if "selected_kw" not in st.session_state:
     st.session_state.selected_kw = ""
 
 st.header("1단계: 실시간 뉴스 수집 & 핫이슈 키워드 TOP 10 추출")
 if st.button("🔄 실시간 뉴스 긁어오고 핵심 키워드 10개 뽑기", type="primary"):
-    with st.spinner("실시간 뉴스를 수집하고 AI가 핵심 키워드 10개를 추출 중입니다..."):
-        try:
-            t_list, b_list = fetch_realtime_trends_and_news()
-            st.session_state.trends = t_list
-            st.session_state.breaking = b_list
-            
-            all_headlines = t_list + b_list
-            st.session_state.top10_keywords = extract_top10_keywords(API_KEY, all_headlines)
-            st.success(f"실시간 뉴스 {len(all_headlines)}건 수집 및 핵심 키워드 10개 추출 완료!")
-        except Exception as e:
-            st.error(f"오류가 발생했습니다: {e}")
+    if not API_KEY:
+        st.warning("⚠️ API 키가 없습니다. 왼쪽 사이드바에 키를 입력하거나 Secrets를 설정해 주세요.")
+    else:
+        with st.spinner("실시간 뉴스를 수집하고 AI가 핵심 키워드 10개를 추출 중입니다..."):
+            try:
+                t_list, b_list = fetch_realtime_trends_and_news()
+                st.session_state.trends = t_list
+                st.session_state.breaking = b_list
+                all_headlines = t_list + b_list
+                st.session_state.top10_keywords = extract_top10_keywords(API_KEY, all_headlines)
+                st.success(f"실시간 뉴스 {len(all_headlines)}건 수집 및 핵심 키워드 10개 추출 완료!")
+            except Exception as e:
+                st.error(f"오류가 발생했습니다: {e}")
 
 if st.session_state.top10_keywords:
     st.subheader("🔥 AI가 뽑은 지금 가장 핫한 키워드 TOP 10 (클릭하면 자동 입력)")
@@ -187,7 +198,7 @@ if st.session_state.trends or st.session_state.breaking:
             for idx, kw in enumerate(st.session_state.trends, 1):
                 st.write(f"{idx}. {kw}")
         with col_b:
-            st.markdown("**⚡ 연합뉴스 실시간 속보**")
+            st.markdown("**⚡ 연합뉴스/국내 실시간 속보**")
             for idx, news in enumerate(st.session_state.breaking, 1):
                 st.write(f"{idx}. {news}")
 
@@ -200,7 +211,9 @@ selected_keyword = st.text_input(
 )
 
 if st.button("✨ 5분 유튜브 대본 & 썸네일 문구 생성하기", type="primary"):
-    if not selected_keyword:
+    if not API_KEY:
+        st.warning("⚠️ API 키가 없습니다. 왼쪽 사이드바에 키를 입력하거나 Secrets를 설정해 주세요.")
+    elif not selected_keyword:
         st.warning("⚠️ 대본을 만들 키워드를 선택하거나 입력해 주세요!")
     else:
         with st.spinner(f"'{selected_keyword}' 관련 최신 기사를 모으고 5분 대본을 작성 중입니다..."):
