@@ -21,41 +21,46 @@ with st.sidebar:
         st.info("Secrets 설정이 안 되어 있을 때만 여기에 입력하세요.")
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
 MODEL_NAME = "gemini-3.5-flash-lite"
 
-# 2. 분야별 공식 RSS 매핑 (구글 뉴스 + 연합뉴스 + SBS)
+# 2. 분야별 공식 RSS 전체 경로 매핑 (경로 잘림 원천 방지)
+G_BASE = "https://google.com"
+G_TAIL = "?hl=ko&gl=KR&ceid=KR:ko"
+Y_BASE = "https://yna.co.kr"
+S_BASE = "https://sbs.co.kr"
+
 CATEGORY_FEEDS = {
     "🔥 종합 (전체 핫이슈)": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "backup": "https://sbs.co.kr"
+        "google": f"{G_BASE}{G_TAIL}",
+        "korea": f"{Y_BASE}/news.xml",
+        "backup": f"{S_BASE}01"
     },
     "💰 경제 / 재테크 / 부동산": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "backup": "https://sbs.co.kr"
+        "google": f"{G_BASE}/headlines/section/topic/BUSINESS{G_TAIL}",
+        "korea": f"{Y_BASE}/economy.xml",
+        "backup": f"{S_BASE}02"
     },
     "💻 IT / 과학 / 인공지능": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "backup": "https://sbs.co.kr"
+        "google": f"{G_BASE}/headlines/section/topic/TECHNOLOGY{G_TAIL}",
+        "korea": f"{Y_BASE}/industry.xml",
+        "backup": f"{S_BASE}08"
     },
     "🏛️ 사회 / 생활 / 사건사고": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "backup": "https://sbs.co.kr"
+        "google": f"{G_BASE}/headlines/section/topic/NATION{G_TAIL}",
+        "korea": f"{Y_BASE}/society.xml",
+        "backup": f"{S_BASE}03"
     },
     "🎬 연예 / 대중문화": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "backup": "https://sbs.co.kr"
+        "google": f"{G_BASE}/headlines/section/topic/ENTERTAINMENT{G_TAIL}",
+        "korea": f"{Y_BASE}/entertainment.xml",
+        "backup": f"{S_BASE}14"
     },
     "⚽ 스포츠": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "backup": "https://sbs.co.kr"
+        "google": f"{G_BASE}/headlines/section/topic/SPORTS{G_TAIL}",
+        "korea": f"{Y_BASE}/sports.xml",
+        "backup": f"{S_BASE}09"
     }
 }
 
@@ -124,7 +129,7 @@ def fetch_keyword_articles(keyword):
     combined = []
 
     try:
-        g_url = f"https://google.com{enc_text}&hl=ko&gl=KR&ceid=KR:ko"
+        g_url = f"{G_BASE}/search?q={enc_text}&hl=ko&gl=KR&ceid=KR:ko"
         res = requests.get(g_url, headers=HEADERS, timeout=10)
         res.encoding = "utf-8"
         soup = BeautifulSoup(res.text, "html.parser")
@@ -143,7 +148,7 @@ def fetch_keyword_articles(keyword):
 
     return "\n\n".join(combined)
 
-# 4. 5분 유튜브 대본 생성 함수
+# 4. 5분 유튜브 대본 & 순수 더빙용 대사 동시 생성 함수
 def generate_5min_script(api_key, category_name, keyword, news_context):
     client = genai.Client(api_key=api_key)
     prompt = f"""
@@ -154,26 +159,37 @@ def generate_5min_script(api_key, category_name, keyword, news_context):
     {news_context}
 
     이 자료를 바탕으로 유튜브에 업로드할 5분 분량(공백 포함 약 2,200~2,500자)의 영상 기획안과 전체 대본을 작성해 주세요.
-    '{category_name}' 시청자층이 가장 관심 있어 할 포인트와 용어를 살려 몰입감 있게 구성하세요.
+    반드시 아래 구분선(===PURE_SCRIPT_START===)을 정확히 지켜서 작성하세요.
 
-    ---
     ### 1. 클릭을 부르는 유튜브 제목 추천 5개
     - 호기심 자극, 숫자 활용, 위기감/혜택 강조 스타일로 5개 제안
 
     ### 2. 썸네일 문구 추천 3개
     - 10자 이내의 강렬하고 직관적인 카피
 
-    ### 3. 5분 영상 전체 내레이션 대본 (Vrew 붙여넣기용)
-    - 말투: 친근하면서도 신뢰감 있는 구어체 (~했습니다, ~인데요)
-    - 구성: 오프닝(0:00~0:30 강력한 후킹) -> 본론1(사건 전말) -> 본론2(심층 분석 및 반응) -> 본론3(파급력 및 전망) -> 클로징(핵심 요약 및 댓글 유도)
-    - 각 문단 시작에 [화면 추천: 검색할 이미지/영상 키워드]를 표기해 주세요.
-    ---
+    ### 3. 편집 가이드 포함 전체 대본
+    - 각 문단 시작에 [화면 추천: 검색할 이미지/영상 키워드]를 표기하여 전체 흐름을 정리하세요.
+
+    ===PURE_SCRIPT_START===
+    (여기 아래부터는 AI 성우(Vrew 등)가 그대로 읽을 수 있도록 [화면 추천], 괄호 지시문, 소제목, 번호, 기호를 단 하나도 넣지 말고 오직 순수 내레이션 대사 문장만 줄바꿈으로 작성하세요. 분량은 공백 포함 약 2,200~2,500자, 말투는 친근하고 신뢰감 있는 구어체로 작성하세요.)
     """
     response = client.models.generate_content(
         model=MODEL_NAME,
         contents=prompt,
     )
-    return response.text
+    full_text = response.text.strip()
+    
+    if "===PURE_SCRIPT_START===" in full_text:
+        parts = full_text.split("===PURE_SCRIPT_START===")
+        guide_part = parts[0].strip()
+        pure_part = parts[1].strip()
+        # 혹시 남은 대괄호 지시문 제거
+        pure_part = re.sub(r"\[.*?\]", "", pure_part).strip()
+    else:
+        guide_part = full_text
+        pure_part = re.sub(r"\[.*?\]", "", full_text).strip()
+
+    return guide_part, pure_part
 
 # 5. 웹 화면 (UI) 구성
 st.title("🎬 분야별 실시간 핫이슈 키워드 추출 & 5분 유튜브 대본 생성기")
@@ -236,35 +252,47 @@ if st.session_state.trends or st.session_state.breaking:
 
 st.divider()
 
-st.header("2단계: 선택된 키워드로 5분 대본 생성")
+st.header("2단계: 선택된 키워드로 5분 대본 & 순수 더빙 대사 생성")
 selected_keyword = st.text_input(
     "위에서 키워드 버튼을 누르거나, 직접 원하는 주제를 입력하세요:",
     value=st.session_state.selected_kw
 )
 
-if st.button("✨ 5분 유튜브 대본 & 썸네일 문구 생성하기", type="primary"):
+if st.button("✨ 5분 유튜브 대본 & 더빙용 순수 대사 생성하기", type="primary"):
     if not API_KEY:
         st.warning("⚠️ API 키가 없습니다. 왼쪽 사이드바에 키를 입력하거나 Secrets를 설정해 주세요.")
     elif not selected_keyword:
         st.warning("⚠️ 대본을 만들 키워드를 선택하거나 입력해 주세요!")
     else:
-        with st.spinner(f"'{selected_keyword}' 관련 최신 기사를 모으고 5분 대본을 작성 중입니다..."):
+        with st.spinner(f"'{selected_keyword}' 관련 최신 기사를 모으고 5분 대본과 순수 더빙 대사를 작성 중입니다..."):
             try:
                 related_articles = fetch_keyword_articles(selected_keyword)
-                script_result = generate_5min_script(API_KEY, st.session_state.current_cat, selected_keyword, related_articles)
+                guide_script, pure_dubbing = generate_5min_script(API_KEY, st.session_state.current_cat, selected_keyword, related_articles)
                 
-                col1, col2 = st.columns([1, 2])
-                with col1:
-                    st.subheader("📰 참고한 최신 기사 목록")
-                    st.text_area("수집 데이터", related_articles, height=450)
-                with col2:
-                    st.subheader("📝 완성된 5분 유튜브 대본")
-                    st.markdown(script_result)
+                tab1, tab2, tab3 = st.tabs(["🎙️ Vrew 더빙용 순수 대사 (복사/다운로드)", "📝 제목·썸네일·편집 가이드", "📰 참고한 최신 기사"])
+                
+                with tab1:
+                    st.subheader("🎙️ 성우 더빙용 순수 내레이션 대본 (지시문 제거 완료)")
+                    st.info("아래 내용을 그대로 복사하거나 다운로드해 Vrew(브루)의 [텍스트로 비디오 만들기]에 붙여넣으세요.")
+                    st.text_area("순수 대사 전체", pure_dubbing, height=450)
                     st.download_button(
-                        label="💾 대본 텍스트 파일(.txt)로 다운로드",
-                        data=script_result,
-                        file_name=f"{selected_keyword}_유튜브대본.txt",
+                        label="💾 순수 더빙용 대본(.txt) 다운로드",
+                        data=pure_dubbing,
+                        file_name=f"{selected_keyword}_더빙용순수대본.txt",
                         mime="text/plain"
                     )
+                    
+                with tab2:
+                    st.markdown(guide_script)
+                    st.download_button(
+                        label="💾 기획안 및 편집 가이드(.txt) 다운로드",
+                        data=guide_script,
+                        file_name=f"{selected_keyword}_기획및편집가이드.txt",
+                        mime="text/plain"
+                    )
+                    
+                with tab3:
+                    st.text_area("수집된 최신 기사 목록", related_articles, height=400)
+                    
             except Exception as e:
                 st.error(f"대본 생성 오류: {e}")
