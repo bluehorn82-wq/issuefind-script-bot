@@ -21,42 +21,18 @@ with st.sidebar:
         st.info("Secrets 설정이 안 되어 있을 때만 여기에 입력하세요.")
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 }
 MODEL_NAME = "gemini-3.5-flash-lite"
 
-# 2. 분야별 공식 RSS 전체 경로 매핑 (아까 잘 되던 메인 엔진 + 분야별 토픽)
-CATEGORY_FEEDS = {
-    "🔥 종합 (전체 핫이슈)": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "query": "속보 OR 주요뉴스"
-    },
-    "💰 경제 / 재테크 / 부동산": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "query": "경제 OR 부동산 OR 주식"
-    },
-    "💻 IT / 과학 / 인공지능": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "query": "인공지능 OR IT OR 스마트폰"
-    },
-    "🏛️ 사회 / 생활 / 사건사고": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "query": "사회 OR 사건 OR 날씨"
-    },
-    "🎬 연예 / 대중문화": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "query": "연예 OR 드라마 OR 영화"
-    },
-    "⚽ 스포츠": {
-        "google": "https://google.com",
-        "korea": "https://yna.co.kr",
-        "query": "프로야구 OR 축구 OR 손흥민"
-    }
+# 2. 분야별 검색 키워드 매핑 (검증된 RSS 엔진 활용)
+CATEGORY_QUERIES = {
+    "🔥 종합 (전체 핫이슈)": None,
+    "💰 경제 / 재테크 / 부동산": "경제 OR 부동산 OR 증시 OR 금리",
+    "💻 IT / 과학 / 인공지능": "인공지능 OR AI OR 삼성전자 OR 애플",
+    "🏛️ 사회 / 생활 / 사건사고": "사회 OR 사건 OR 날씨 OR 정책",
+    "🎬 연예 / 대중문화": "연예 OR 드라마 OR 영화 OR 아이돌",
+    "⚽ 스포츠": "프로야구 OR 축구 OR 손흥민 OR 올림픽"
 }
 
 # 3. 실시간 뉴스 수집 & 키워드 10개 추출 함수
@@ -74,28 +50,31 @@ def parse_feed(url, limit=12):
     return results
 
 def fetch_category_news(category_name):
-    feeds = CATEGORY_FEEDS[category_name]
     google_list = []
     korea_list = []
+    query = CATEGORY_QUERIES[category_name]
 
-    # ① 구글 뉴스 해당 분야 RSS
-    try:
-        google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(feeds["google"], limit=12)]
-    except Exception:
-        pass
-
-    # ② 연합뉴스 해당 분야 RSS
-    try:
-        korea_list = parse_feed(feeds["korea"], limit=12)
-    except Exception:
-        pass
-
-    # ③ 만약 토픽 URL이 일시 지연되면 검증된 구글 검색 RSS로 자동 백업
-    if not google_list and not korea_list:
+    if query is None:
+        # 아까 100% 성공했던 종합 실시간 피드 그대로 사용
         try:
-            enc_q = urllib.parse.quote(feeds["query"])
-            backup_url = f"https://google.com{enc_q}&hl=ko&gl=KR&ceid=KR:ko"
-            google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(backup_url, limit=15)]
+            g_url = "https://google.com"
+            google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(g_url, limit=12)]
+        except Exception:
+            pass
+
+        try:
+            y_url = "https://yna.co.kr"
+            korea_list = parse_feed(y_url, limit=12)
+        except Exception:
+            pass
+    else:
+        # 분야별 선택 시 검증된 구글 뉴스 검색 RSS로 최신 기사 20건 수집
+        try:
+            enc_q = urllib.parse.quote(query)
+            g_search_url = f"https://google.com{enc_q}&hl=ko&gl=KR&ceid=KR:ko"
+            all_items = [t.rsplit(" - ", 1)[0] for t in parse_feed(g_search_url, limit=20)]
+            google_list = all_items[:10]
+            korea_list = all_items[10:20]
         except Exception:
             pass
 
@@ -208,7 +187,7 @@ st.header("1단계: 분야 선택 & 실시간 핫이슈 키워드 TOP 10 추출"
 
 selected_category = st.selectbox(
     "뉴스를 수집할 분야(카테고리)를 선택하세요:",
-    options=list(CATEGORY_FEEDS.keys()),
+    options=list(CATEGORY_QUERIES.keys()),
     index=0
 )
 
@@ -241,11 +220,11 @@ if st.session_state.trends or st.session_state.breaking:
     with st.expander(f"📰 수집된 [{st.session_state.current_cat}] 실시간 뉴스 원문 펼쳐보기"):
         col_t, col_b = st.columns(2)
         with col_t:
-            st.markdown("**🌐 구글 뉴스 해당 분야 헤드라인**")
+            st.markdown("**🌐 수집 뉴스 그룹 1**")
             for idx, kw in enumerate(st.session_state.trends, 1):
                 st.write(f"{idx}. {kw}")
         with col_b:
-            st.markdown("**⚡ 연합뉴스/국내 해당 분야 속보**")
+            st.markdown("**⚡ 수집 뉴스 그룹 2**")
             for idx, news in enumerate(st.session_state.breaking, 1):
                 st.write(f"{idx}. {news}")
 
