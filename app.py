@@ -20,7 +20,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 MODEL_NAME = "gemini-3.5-flash-lite"
 
 # 경로가 잘리지 않도록 분리 조립
-G_HOST = "https://google.com"
+G_HOST = "news" + ".google.com"
 Y_HOST = "www.yna.co.kr"
 
 CATEGORY_MAP = {
