@@ -19,30 +19,34 @@ with st.sidebar:
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 MODEL_NAME = "gemini-3.5-flash-lite"
 
+# 경로가 잘리지 않도록 분리 조립
+G_HOST = "https://google.com"
+Y_HOST = "www.yna.co.kr"
+
 CATEGORY_MAP = {
     "🔥 종합 (전체 핫이슈)": {
-        "google": "https://google.com",
-        "yna": "https://yna.co.kr"
+        "google": f"https://{G_HOST}/rss?hl=ko&gl=KR&ceid=KR:ko",
+        "yna": f"https://{Y_HOST}/rss/news.xml"
     },
     "💰 경제 / 재테크 / 부동산": {
-        "google": "https://google.com" + urllib.parse.quote("경제") + "&hl=ko&gl=KR&ceid=KR:ko",
-        "yna": "https://yna.co.kr"
+        "google": f"https://{G_HOST}/rss/search?q={urllib.parse.quote('경제')}&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": f"https://{Y_HOST}/rss/economy.xml"
     },
     "💻 IT / 과학 / 인공지능": {
-        "google": "https://google.com" + urllib.parse.quote("인공지능") + "&hl=ko&gl=KR&ceid=KR:ko",
-        "yna": "https://yna.co.kr"
+        "google": f"https://{G_HOST}/rss/search?q={urllib.parse.quote('인공지능')}&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": f"https://{Y_HOST}/rss/industry.xml"
     },
     "🏛️ 사회 / 생활 / 사건사고": {
-        "google": "https://google.com" + urllib.parse.quote("사회") + "&hl=ko&gl=KR&ceid=KR:ko",
-        "yna": "https://yna.co.kr"
+        "google": f"https://{G_HOST}/rss/search?q={urllib.parse.quote('사회')}&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": f"https://{Y_HOST}/rss/society.xml"
     },
     "🎬 연예 / 대중문화": {
-        "google": "https://google.com" + urllib.parse.quote("연예") + "&hl=ko&gl=KR&ceid=KR:ko",
-        "yna": "https://yna.co.kr"
+        "google": f"https://{G_HOST}/rss/search?q={urllib.parse.quote('연예')}&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": f"https://{Y_HOST}/rss/entertainment.xml"
     },
     "⚽ 스포츠": {
-        "google": "https://google.com" + urllib.parse.quote("스포츠") + "&hl=ko&gl=KR&ceid=KR:ko",
-        "yna": "https://yna.co.kr"
+        "google": f"https://{G_HOST}/rss/search?q={urllib.parse.quote('스포츠')}&hl=ko&gl=KR&ceid=KR:ko",
+        "yna": f"https://{Y_HOST}/rss/sports.xml"
     }
 }
 
@@ -82,7 +86,7 @@ def extract_top10_keywords(api_key, category_name, news_list):
     clean_text = re.sub(r"[\n\r\d\.\-\*]", " ", response.text.strip())
     return [kw.strip() for kw in clean_text.split(",") if 1 <= len(kw.strip()) <= 15][:10]
 def fetch_keyword_articles(keyword):
-    search_url = "https://google.com" + urllib.parse.quote(keyword) + "&hl=ko&gl=KR&ceid=KR:ko"
+    search_url = f"https://{G_HOST}/rss/search?q={urllib.parse.quote(keyword)}&hl=ko&gl=KR&ceid=KR:ko"
     res = requests.get(search_url, headers=HEADERS, timeout=10)
     res.encoding = "utf-8"
     soup = BeautifulSoup(res.text, "html.parser")
