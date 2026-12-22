@@ -20,13 +20,14 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 MODEL_NAME = "gemini-3.5-flash-lite"
 
 def build_google_rss(query=None):
-    base = "https://google.com"
+    host = "https://google.com"
     if query:
-        return f"{base}/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
-    return f"{base}?hl=ko&gl=KR&ceid=KR:ko"
+        return f"https://{host}/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
+    return f"https://{host}/rss?hl=ko&gl=KR&ceid=KR:ko"
 
 def build_yna_rss():
-    return "https://yna.co.kr"
+    host = "www.yna.co.kr"
+    return f"https://{host}/rss/news.xml"
 
 CATEGORY_QUERIES = {
     "🔥 종합 (전체 핫이슈)": None,
