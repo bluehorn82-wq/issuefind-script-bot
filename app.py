@@ -3,6 +3,7 @@ import requests
 from bs4 import BeautifulSoup
 import urllib.parse
 import re
+import time
 from google import genai
 
 st.set_page_config(page_title="유튜브 5분 핫이슈 대본 생성기", page_icon="🎬", layout="wide")
@@ -17,24 +18,23 @@ with st.sidebar:
         API_KEY = st.text_input("Gemini API 키:", type="password").strip()
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-MODEL_NAME = "gemini-3.5-flash-lite"
+MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"]
 
 def ask_gemini(api_key, prompt):
     client = genai.Client(api_key=api_key)
     last_err = None
     for m in MODELS:
-        try:
-            res = client.models.generate_content(model=m, contents=prompt)
-            return res.text
-        except Exception as e:
-            last_err = e
-            continue
+        for _ in range(2):
+            try:
+                res = client.models.generate_content(model=m, contents=prompt)
+                return res.text
+            except Exception as e:
+                last_err = e
+                time.sleep(1.5)
     raise last_err
 
-
-# 경로가 잘리지 않도록 분리 조립
 G_HOST = "news" + ".google.com"
-Y_HOST = "www.yna.co.kr"
+Y_HOST = "www" + ".yna.co.kr"
 
 CATEGORY_MAP = {
     "🔥 종합 (전체 핫이슈)": {
@@ -72,31 +72,27 @@ def parse_feed(url, limit=12):
 def fetch_category_news(category_name):
     google_list, korea_list = [], []
     urls = CATEGORY_MAP[category_name]
-
     try:
         google_list = [t.rsplit(" - ", 1)[0] for t in parse_feed(urls["google"], limit=12)]
     except Exception:
         pass
-
     try:
         korea_list = parse_feed(urls["yna"], limit=12)
     except Exception:
         pass
-
     return google_list, korea_list
 
 def extract_top10_keywords(api_key, category_name, news_list):
     if not news_list:
         raise ValueError("실시간 뉴스 헤드라인을 불러오지 못했습니다.")
-    client = genai.Client(api_key=api_key)
     prompt = f"""
     [분야: {category_name}]
     {chr(10).join(news_list)}
     위 뉴스 목록에서만 유튜브 조회수가 잘 나올 2~6글자 명사형 핵심 키워드 10개를 추출하세요.
     설명이나 번호 없이 쉼표(,)로만 구분해 한 줄로 출력하세요.
     """
-    response = client.models.generate_content(model=MODEL_NAME, contents=prompt)
-    clean_text = re.sub(r"[\n\r\d\.\-\*]", " ", response.text.strip())
+    raw_text = ask_gemini(api_key, prompt).strip()
+    clean_text = re.sub(r"[\n\r\d\.\-\*]", " ", raw_text)
     return [kw.strip() for kw in clean_text.split(",") if 1 <= len(kw.strip()) <= 15][:10]
 def fetch_keyword_articles(keyword):
     search_url = f"https://{G_HOST}/rss/search?q={urllib.parse.quote(keyword)}&hl=ko&gl=KR&ceid=KR:ko"
@@ -114,7 +110,6 @@ def fetch_keyword_articles(keyword):
     return "\n\n".join(combined)
 
 def generate_5min_script(api_key, category_name, keyword, news_context):
-    client = genai.Client(api_key=api_key)
     prompt = f"""
     유튜브 '{category_name}' 전문 작가로서 '{keyword}' 관련 아래 기사를 바탕으로 5분 분량(약 2,300자) 영상 기획안과 대본을 작성하세요.
     반드시 구분선(===PURE_SCRIPT_START===)을 지키세요.
@@ -129,8 +124,7 @@ def generate_5min_script(api_key, category_name, keyword, news_context):
     [자료]
     {news_context}
     """
-    response = client.models.generate_content(model=MODEL_NAME, contents=prompt)
-    full_text = response.text.strip()
+    full_text = ask_gemini(api_key, prompt).strip()
     if "===PURE_SCRIPT_START===" in full_text:
         guide_part, pure_part = full_text.split("===PURE_SCRIPT_START===", 1)
         return guide_part.strip(), re.sub(r"\[.*?\]", "", pure_part).strip()
