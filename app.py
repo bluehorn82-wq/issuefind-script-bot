@@ -29,7 +29,7 @@ with st.sidebar:
         st.warning("⚠️ 구글 블로거 자동발행 Secrets 미설정")
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 def publish_to_blogger(title: str, content_text: str):
     if not GMAIL_USER or not GMAIL_APP_PASS or not BLOGGER_POST_EMAIL:
@@ -40,7 +40,6 @@ def publish_to_blogger(title: str, content_text: str):
             s = line.strip()
             if not s:
                 continue
-            # 마크다운 강조(**텍스트**)를 HTML <b>태그로 변환
             s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
             if s.startswith("### "):
                 lines_html.append(f"<h3 style='margin-top:24px; color:#222;'>{s[4:]}</h3>")
@@ -69,13 +68,12 @@ def ask_gemini(api_key, prompt):
     client = genai.Client(api_key=api_key)
     last_err = None
     for m in MODELS:
-        for _ in range(2):
-            try:
-                res = client.models.generate_content(model=m, contents=prompt)
-                return res.text
-            except Exception as e:
-                last_err = e
-                time.sleep(1.5)
+        try:
+            res = client.models.generate_content(model=m, contents=prompt)
+            return res.text
+        except Exception as e:
+            last_err = e
+            continue
     raise last_err
 
 G_HOST = "news" + ".google.com"
