@@ -4,21 +4,66 @@ from bs4 import BeautifulSoup
 import urllib.parse
 import re
 import time
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from google import genai
 
 st.set_page_config(page_title="유튜브 & 블로그 핫이슈 자동 생성기", page_icon="🎬", layout="wide")
 
 API_KEY = str(st.secrets["GEMINI_API_KEY"]).strip() if "GEMINI_API_KEY" in st.secrets else ""
+GMAIL_USER = str(st.secrets.get("GMAIL_USER", "")).strip()
+GMAIL_APP_PASS = str(st.secrets.get("GMAIL_APP_PASS", "")).strip()
+BLOGGER_POST_EMAIL = str(st.secrets.get("BLOGGER_POST_EMAIL", "")).strip()
 
 with st.sidebar:
-    st.header("🔑 API 설정")
+    st.header("🔑 API 및 블로그 설정")
     if API_KEY:
-        st.success("✅ API 키 연결 완료")
+        st.success("✅ Gemini API 연결 완료")
     else:
         API_KEY = st.text_input("Gemini API 키:", type="password").strip()
+        
+    if GMAIL_USER and GMAIL_APP_PASS and BLOGGER_POST_EMAIL:
+        st.success("✅ 구글 블로거 자동발행 연결 완료")
+    else:
+        st.warning("⚠️ 구글 블로거 자동발행 Secrets 미설정")
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"]
+MODELS = ["gemini-2.5-flash", "gemini-2.5-pro"]
+
+def publish_to_blogger(title: str, content_text: str):
+    if not GMAIL_USER or not GMAIL_APP_PASS or not BLOGGER_POST_EMAIL:
+        return False, "스트림릿 Secrets에 GMAIL_USER, GMAIL_APP_PASS, BLOGGER_POST_EMAIL을 먼저 등록해 주세요."
+    try:
+        lines_html = []
+        for line in content_text.split("\n"):
+            s = line.strip()
+            if not s:
+                continue
+            # 마크다운 강조(**텍스트**)를 HTML <b>태그로 변환
+            s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
+            if s.startswith("### "):
+                lines_html.append(f"<h3 style='margin-top:24px; color:#222;'>{s[4:]}</h3>")
+            elif s.startswith("## "):
+                lines_html.append(f"<h2 style='margin-top:28px; color:#111;'>{s[3:]}</h2>")
+            else:
+                lines_html.append(f"<p style='line-height:1.8; font-size:16px; color:#333;'>{s}</p>")
+                
+        html_body = "".join(lines_html)
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = title
+        msg["From"] = GMAIL_USER
+        msg["To"] = BLOGGER_POST_EMAIL
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+        smtp_host = "smtp" + ".gmail.com"
+        with smtplib.SMTP_SSL(smtp_host, 465) as server:
+            server.login(GMAIL_USER, GMAIL_APP_PASS)
+            server.sendmail(GMAIL_USER, BLOGGER_POST_EMAIL, msg.as_string())
+
+        return True, "✅ 구글 블로거에 자동 업로드 완료! (약 10초 뒤 블로그에 게시됩니다)"
+    except Exception as e:
+        return False, f"발행 오류: {e}"
 
 def ask_gemini(api_key, prompt):
     client = genai.Client(api_key=api_key)
@@ -62,7 +107,6 @@ CATEGORY_MAP = {
         "yna": f"https://{Y_HOST}/rss/sports.xml"
     }
 }
-
 def parse_feed(url, limit=12):
     res = requests.get(url, headers=HEADERS, timeout=10)
     res.encoding = "utf-8"
@@ -94,6 +138,7 @@ def extract_top10_keywords(api_key, category_name, news_list):
     raw_text = ask_gemini(api_key, prompt).strip()
     clean_text = re.sub(r"[\n\r\d\.\-\*]", " ", raw_text)
     return [kw.strip() for kw in clean_text.split(",") if 1 <= len(kw.strip()) <= 15][:10]
+
 def fetch_keyword_articles(keyword):
     search_url = f"https://{G_HOST}/rss/search?q={urllib.parse.quote(keyword)}&hl=ko&gl=KR&ceid=KR:ko"
     res = requests.get(search_url, headers=HEADERS, timeout=10)
@@ -116,7 +161,7 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
     prompt = f"""
     당신은 구독자 100만 명을 보유한 '{category_name}' 전문 유튜버이자, 일 방문자 5만 명의 파워블로거입니다.
     '{keyword}' 관련 아래 최신 뉴스 자료를 바탕으로 **유튜브 콘텐츠**와 **블로그 포스팅**을 모두 작성하세요.
-    반드시 아래 두 개의 구분선(===PURE_SCRIPT_START===, ===BLOG_POST_START===)을 정확히 지키세요.
+    반드시 아래 세 개의 구분선(===PURE_SCRIPT_START===, ===BLOG_TITLE_START===, ===BLOG_POST_START===)을 정확히 지키세요.
 
     ### 1. 유튜브 제목 추천 5개
     ### 2. 유튜브 썸네일 문구 추천 3개 (10자 이내)
@@ -125,11 +170,13 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
     ===PURE_SCRIPT_START===
     (여기는 Vrew AI 성우가 바로 읽을 수 있도록 괄호, 소제목, 기호 없이 순수 내레이션 대사만 5분 분량(약 2,300자) 구어체로 작성하세요.)
 
+    ===BLOG_TITLE_START===
+    (여기는 검색 상위 노출에 가장 유리한 대표 블로그 제목 단 1개만 기호 없이 한 줄로 출력하세요.)
+
     ===BLOG_POST_START===
-    (여기는 네이버 블로그·티스토리에 바로 복사해 올릴 수 있는 검색 상위노출(SEO) 최적화 블로그 글입니다. 아래 형식을 반드시 지키세요.)
-    - **추천 블로그 제목 3개** (검색 키워드 '{keyword}'를 앞쪽에 배치)
+    (여기는 구글 블로거·네이버 블로그에 바로 올릴 수 있는 검색 상위노출(SEO) 최적화 블로그 본문입니다. 아래 형식을 반드시 지키세요.)
     - **서론:** 독자의 공감을 이끌어내는 도입부
-    - **본론 (소제목 3~4개 구성):** 핵심 팩트 정리, 배경 및 원인, 전문가/대중 반응, 향후 전망을 가독성 좋게 문단으로 작성. 각 문단 사이에 `[사진 첨부 추천: 검색할 이미지 키워드 및 캡션 문구]` 표기
+    - **본론 (## 소제목 3~4개 구성):** 핵심 팩트 정리, 배경 및 원인, 전문가/대중 반응, 향후 전망을 가독성 좋게 문단으로 작성.
     - **결론 및 요약:** 핵심 3줄 요약 및 댓글 유도 멘트
     - **추천 해시태그 10개:** #키워드 형태로 한 줄 정리
 
@@ -138,10 +185,15 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
     """
     full_text = ask_gemini(api_key, prompt).strip()
     
-    guide_part, pure_part, blog_part = full_text, "", ""
+    guide_part, pure_part, blog_title, blog_part = full_text, "", f"{keyword} 총정리 및 최신 이슈 분석", ""
     if "===PURE_SCRIPT_START===" in full_text and "===BLOG_POST_START===" in full_text:
         p1, rest = full_text.split("===PURE_SCRIPT_START===", 1)
-        p2, p3 = rest.split("===BLOG_POST_START===", 1)
+        if "===BLOG_TITLE_START===" in rest:
+            p2, rest2 = rest.split("===BLOG_TITLE_START===", 1)
+            t_part, p3 = rest2.split("===BLOG_POST_START===", 1)
+            blog_title = t_part.strip().splitlines()[0].replace("#", "").replace("*", "").strip()
+        else:
+            p2, p3 = rest.split("===BLOG_POST_START===", 1)
         guide_part = p1.strip()
         pure_part = re.sub(r"\[.*?\]", "", p2).strip()
         blog_part = p3.strip()
@@ -149,11 +201,15 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
         pure_part = re.sub(r"\[.*?\]", "", full_text).strip()
         blog_part = full_text
 
-    return guide_part, pure_part, blog_part
+    return guide_part, pure_part, blog_title, blog_part
 
 st.title("🎬 유튜브 & 블로그 핫이슈 원스톱 자동 생성기")
 
-for key, default in [("trends", []), ("breaking", []), ("top10_keywords", []), ("selected_kw", ""), ("current_cat", "🔥 종합 (전체 핫이슈)")]:
+defaults = {
+    "trends": [], "breaking": [], "top10_keywords": [], "selected_kw": "",
+    "current_cat": "🔥 종합 (전체 핫이슈)", "generated": None
+}
+for key, default in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = default
 
@@ -202,24 +258,41 @@ if st.button("✨ 유튜브 대본 + 블로그 글 한 번에 생성하기", typ
         with st.spinner("유튜브 5분 대본과 블로그 포스팅을 동시에 작성 중..."):
             try:
                 articles = fetch_keyword_articles(selected_keyword)
-                guide, pure, blog = generate_all_contents(API_KEY, st.session_state.current_cat, selected_keyword, articles)
-                
-                t1, t2, t3, t4 = st.tabs([
-                    "🎙️ Vrew 순수 더빙 대사",
-                    "✍️ 블로그 포스팅 글",
-                    "📝 유튜브 제목·썸네일·가이드",
-                    "📰 참고 기사 및 원문 링크"
-                ])
-                with t1:
-                    st.text_area("순수 대사 (복사해서 Vrew에 붙여넣기)", pure, height=450)
-                    st.download_button("💾 순수 더빙 대사(.txt) 다운로드", pure, f"{selected_keyword}_유튜브순수대사.txt")
-                with t2:
-                    st.markdown(blog)
-                    st.download_button("💾 블로그 포스팅(.txt) 다운로드", blog, f"{selected_keyword}_블로그포스팅.txt")
-                with t3:
-                    st.markdown(guide)
-                    st.download_button("💾 유튜브 기획·가이드(.txt) 다운로드", guide, f"{selected_keyword}_유튜브가이드.txt")
-                with t4:
-                    st.text_area("수집된 최신 기사 및 출처 링크", articles, height=400)
+                guide, pure, b_title, blog = generate_all_contents(API_KEY, st.session_state.current_cat, selected_keyword, articles)
+                st.session_state.generated = {
+                    "kw": selected_keyword, "guide": guide, "pure": pure,
+                    "b_title": b_title, "blog": blog, "articles": articles
+                }
             except Exception as e:
                 st.error(f"오류: {e}")
+
+if st.session_state.generated:
+    gen = st.session_state.generated
+    t1, t2, t3, t4 = st.tabs([
+        "🎙️ Vrew 순수 더빙 대사",
+        "✍️ 블로그 포스팅 & 자동발행",
+        "📝 유튜브 제목·썸네일·가이드",
+        "📰 참고 기사 및 원문 링크"
+    ])
+    with t1:
+        st.text_area("순수 대사 (복사해서 Vrew에 붙여넣기)", gen["pure"], height=450)
+        st.download_button("💾 순수 더빙 대사(.txt) 다운로드", gen["pure"], f"{gen['kw']}_유튜브순수대사.txt")
+    with t2:
+        st.subheader("🚀 구글 블로거 원클릭 자동 발행")
+        edit_title = st.text_input("블로그 포스팅 제목 (수정 가능):", value=gen["b_title"])
+        edit_body = st.text_area("블로그 본문 내용 (수정 가능):", value=gen["blog"], height=400)
+        
+        c_pub1, c_pub2 = st.columns(2)
+        if c_pub1.button("📤 구글 블로거 즉시 자동 업로드", type="primary", use_container_width=True):
+            with st.spinner("구글 블로거로 포스팅 전송 중..."):
+                ok, res_msg = publish_to_blogger(edit_title, edit_body)
+            if ok:
+                st.success(res_msg)
+            else:
+                st.error(res_msg)
+        c_pub2.download_button("💾 블로그 포스팅(.txt) 다운로드", f"{edit_title}\n\n{edit_body}", f"{gen['kw']}_블로그포스팅.txt", use_container_width=True)
+    with t3:
+        st.markdown(gen["guide"])
+        st.download_button("💾 유튜브 기획·가이드(.txt) 다운로드", gen["guide"], f"{gen['kw']}_유튜브가이드.txt")
+    with t4:
+        st.text_area("수집된 최신 기사 및 출처 링크", gen["articles"], height=400)
