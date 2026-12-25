@@ -29,6 +29,46 @@ with st.sidebar:
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
+def clean_and_format_post(content_text: str):
+    """본문에서 해시태그를 추출해 Labels 리스트로 분리하고, 본문 기호를 깔끔한 HTML로 변환"""
+    # 1. 해시태그 추출 (최대 10개, 중복 제거)
+    raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
+    labels = []
+    for t in raw_tags:
+        if t not in labels:
+            labels.append(t)
+    labels = labels[:10]
+
+    # 2. 본문 줄별 정제 및 HTML 변환
+    lines_html = []
+    for line in content_text.split("\n"):
+        s = line.strip()
+        if not s:
+            continue
+        # '추천 해시태그' 안내 줄 및 해시태그 나열 줄 제거
+        if "추천 해시태그" in s or "해시태그 10개" in s:
+            continue
+        if s.startswith("#") and not s.startswith("##"):
+            continue
+
+        # 마크다운 굵은 글씨(**텍스트**) -> <b>텍스트</b>
+        s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
+
+        if s.startswith("### "):
+            title_txt = s[4:].replace("#", "").replace("*", "").strip()
+            lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; color:#222; font-weight:700;'>{title_txt}</h3>")
+        elif s.startswith("## "):
+            title_txt = s[3:].replace("#", "").replace("*", "").strip()
+            lines_html.append(f"<h2 style='margin-top:32px; margin-bottom:12px; font-size:22px; color:#111; border-bottom:2px solid #eee; padding-bottom:6px; font-weight:700;'>{title_txt}</h2>")
+        elif s.startswith("- ") or s.startswith("* "):
+            item_txt = s[2:].replace("*", "").strip()
+            lines_html.append(f"<p style='line-height:1.8; font-size:16px; color:#333; margin-left:12px; margin-bottom:8px;'>• {item_txt}</p>")
+        else:
+            clean_p = s.replace("##", "").replace("**", "").strip()
+            lines_html.append(f"<p style='line-height:1.85; font-size:16px; color:#333; margin-bottom:14px;'>{clean_p}</p>")
+
+    return "".join(lines_html), labels
+
 def publish_to_blogger(title: str, content_text: str):
     if not all([BLOGGER_CLIENT_ID, BLOGGER_CLIENT_SECRET, BLOGGER_REFRESH_TOKEN, BLOGGER_BLOG_ID]):
         return False, "스트림릿 Secrets에 BLOGGER_CLIENT_ID, SECRET, REFRESH_TOKEN, BLOG_ID 4개를 등록해 주세요."
@@ -47,18 +87,8 @@ def publish_to_blogger(title: str, content_text: str):
         if not access_token:
             return False, f"인증 토큰 갱신 실패: {token_res}"
 
-        lines_html = []
-        for line in content_text.split("\n"):
-            s = line.strip()
-            if not s:
-                continue
-            s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
-            if s.startswith("### "):
-                lines_html.append(f"<h3 style='margin-top:24px; color:#222;'>{s[4:]}</h3>")
-            elif s.startswith("## "):
-                lines_html.append(f"<h2 style='margin-top:28px; color:#111;'>{s[3:]}</h2>")
-            else:
-                lines_html.append(f"<p style='line-height:1.8; font-size:16px; color:#333;'>{s}</p>")
+        clean_title = title.replace("#", "").replace("*", "").strip()
+        html_body, labels = clean_and_format_post(content_text)
 
         api_host = "www" + ".googleapis.com"
         post_url = f"https://{api_host}/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts/"
@@ -69,14 +99,16 @@ def publish_to_blogger(title: str, content_text: str):
         payload = {
             "kind": "blogger#post",
             "blog": {"id": BLOGGER_BLOG_ID},
-            "title": title,
-            "content": "".join(lines_html)
+            "title": clean_title,
+            "content": html_body,
+            "labels": labels
         }
 
         res = requests.post(post_url, headers=headers, json=payload, timeout=15)
         if res.status_code in (200, 201):
             live_url = res.json().get("url", "")
-            return True, f"✅ 구글 블로거 게시 완료! 바로 보기: {live_url}"
+            tag_str = ", ".join(labels) if labels else "없음"
+            return True, f"✅ 구글 블로거 게시 완료! (자동 등록된 태그: {tag_str})\n🔗 바로 보기: {live_url}"
         else:
             return False, f"API 발행 오류 ({res.status_code}): {res.text}"
     except Exception as e:
@@ -194,7 +226,7 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
     - **서론:** 독자의 공감을 이끌어내는 도입부
     - **본론 (## 소제목 3~4개 구성):** 핵심 팩트 정리, 배경 및 원인, 전문가/대중 반응, 향후 전망을 가독성 좋게 문단으로 작성.
     - **결론 및 요약:** 핵심 3줄 요약 및 댓글 유도 멘트
-    - **추천 해시태그 10개:** #키워드 형태로 한 줄 정리
+    - **추천 해시태그 10개:** #키워드 형태로 맨 마지막 줄에 한 줄로 정리
 
     [참고 뉴스 자료]
     {news_context}
@@ -300,7 +332,7 @@ if st.session_state.generated:
         
         c_pub1, c_pub2 = st.columns(2)
         if c_pub1.button("📤 구글 블로거 즉시 자동 업로드", type="primary", use_container_width=True):
-            with st.spinner("구글 블로거로 포스팅 전송 중..."):
+            with st.spinner("태그 추출 및 구글 블로거 업로드 중..."):
                 ok, res_msg = publish_to_blogger(edit_title, edit_body)
             if ok:
                 st.success(res_msg)
