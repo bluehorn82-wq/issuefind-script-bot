@@ -30,8 +30,6 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 def clean_and_format_post(content_text: str):
-    """본문에서 해시태그를 추출해 Labels 리스트로 분리하고, 본문 기호를 깔끔한 HTML로 변환"""
-    # 1. 해시태그 추출 (최대 10개, 중복 제거)
     raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
     labels = []
     for t in raw_tags:
@@ -39,19 +37,13 @@ def clean_and_format_post(content_text: str):
             labels.append(t)
     labels = labels[:10]
 
-    # 2. 본문 줄별 정제 및 HTML 변환
     lines_html = []
     for line in content_text.split("\n"):
         s = line.strip()
-        if not s:
-            continue
-        # '추천 해시태그' 안내 줄 및 해시태그 나열 줄 제거
-        if "추천 해시태그" in s or "해시태그 10개" in s:
+        if not s or "추천 해시태그" in s or "해시태그 10개" in s:
             continue
         if s.startswith("#") and not s.startswith("##"):
             continue
-
-        # 마크다운 굵은 글씨(**텍스트**) -> <b>텍스트</b>
         s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
 
         if s.startswith("### "):
@@ -125,6 +117,31 @@ def ask_gemini(api_key, prompt):
             last_err = e
             continue
     raise last_err
+
+def rewrite_for_naver(api_key, keyword, articles):
+    prompt = f"""
+    당신은 일 방문자 3만 명의 친근하고 소통을 잘하는 네이버 파워블로거입니다.
+    아래 '{keyword}' 관련 뉴스 자료를 바탕으로 **네이버 블로그 검색 상위 노출(C-Rank/DIA)에 최적화된 글**을 새롭게 작성하세요.
+
+    [작성 규칙 - 반드시 지킬 것]
+    1. 문체: 이웃에게 다정하게 이야기하듯 부드러운 구어체('~해요', '~했어요', '~인데요')를 사용하세요.
+    2. 가독성: 스마트폰으로 읽기 편하게 2~3문장마다 반드시 빈 줄(엔터)을 넣어 문단을 짧게 나누세요.
+    3. 기호 금지: 본문 안에 '#', '##', '**', '-' 같은 마크다운 특수기호를 절대 쓰지 마세요. 소제목은 '1. 소제목 내용' 형태로 깔끔하게 적으세요.
+    4. 구성:
+       - 첫 줄: 네이버 검색 유입이 잘 되는 제목 1개 (키워드 '{keyword}'를 앞쪽에 배치)
+       - 본문: 공감형 인사말 -> 핵심 내용 3~4개 문단(중간에 [사진 추천: 검색할 이미지 설명] 표기) -> 요약 및 이웃 소통 질문
+       - 맨 마지막 줄: #키워드 형태의 네이버 태그 10개 한 줄 정리
+
+    [참고 뉴스 자료]
+    {articles}
+    """
+    raw = ask_gemini(api_key, prompt).strip()
+    # 혹시 남은 마크다운 기호 깔끔히 제거
+    cleaned = raw.replace("**", "").replace("##", "").replace("###", "")
+    lines = cleaned.splitlines()
+    naver_title = lines[0].replace("제목:", "").strip() if lines else f"{keyword} 핵심 정리"
+    naver_body = "\n".join(lines[1:]).strip() if len(lines) > 1 else cleaned
+    return naver_title, naver_body
 
 G_HOST = "news" + ".google.com"
 Y_HOST = "www" + ".yna.co.kr"
@@ -222,7 +239,7 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
     (여기는 검색 상위 노출에 가장 유리한 대표 블로그 제목 단 1개만 기호 없이 한 줄로 출력하세요.)
 
     ===BLOG_POST_START===
-    (여기는 구글 블로거·네이버 블로그에 바로 올릴 수 있는 검색 상위노출(SEO) 최적화 블로그 본문입니다. 아래 형식을 반드시 지키세요.)
+    (여기는 구글 블로거에 바로 올릴 수 있는 검색 상위노출(SEO) 최적화 블로그 본문입니다. 아래 형식을 반드시 지키세요.)
     - **서론:** 독자의 공감을 이끌어내는 도입부
     - **본론 (## 소제목 3~4개 구성):** 핵심 팩트 정리, 배경 및 원인, 전문가/대중 반응, 향후 전망을 가독성 좋게 문단으로 작성.
     - **결론 및 요약:** 핵심 3줄 요약 및 댓글 유도 멘트
@@ -255,7 +272,7 @@ st.title("🎬 유튜브 & 블로그 핫이슈 원스톱 자동 생성기")
 
 defaults = {
     "trends": [], "breaking": [], "top10_keywords": [], "selected_kw": "",
-    "current_cat": "🔥 종합 (전체 핫이슈)", "generated": None
+    "current_cat": "🔥 종합 (전체 핫이슈)", "generated": None, "naver_post": None
 }
 for key, default in defaults.items():
     if key not in st.session_state:
@@ -311,24 +328,23 @@ if st.button("✨ 유튜브 대본 + 블로그 글 한 번에 생성하기", typ
                     "kw": selected_keyword, "guide": guide, "pure": pure,
                     "b_title": b_title, "blog": blog, "articles": articles
                 }
+                st.session_state.naver_post = None
             except Exception as e:
                 st.error(f"오류: {e}")
 
 if st.session_state.generated:
     gen = st.session_state.generated
-    t1, t2, t3, t4 = st.tabs([
+    t1, t2, t3, t4, t5 = st.tabs([
+        "✍️ 구글 블로거 자동발행",
+        "🟢 네이버 블로그 전용 변환",
         "🎙️ Vrew 순수 더빙 대사",
-        "✍️ 블로그 포스팅 & 자동발행",
         "📝 유튜브 제목·썸네일·가이드",
         "📰 참고 기사 및 원문 링크"
     ])
     with t1:
-        st.text_area("순수 대사 (복사해서 Vrew에 붙여넣기)", gen["pure"], height=450)
-        st.download_button("💾 순수 더빙 대사(.txt) 다운로드", gen["pure"], f"{gen['kw']}_유튜브순수대사.txt")
-    with t2:
         st.subheader("🚀 구글 블로거 원클릭 자동 발행")
-        edit_title = st.text_input("블로그 포스팅 제목 (수정 가능):", value=gen["b_title"])
-        edit_body = st.text_area("블로그 본문 내용 (수정 가능):", value=gen["blog"], height=400)
+        edit_title = st.text_input("구글 블로거 제목:", value=gen["b_title"])
+        edit_body = st.text_area("구글 블로거 본문:", value=gen["blog"], height=380)
         
         c_pub1, c_pub2 = st.columns(2)
         if c_pub1.button("📤 구글 블로거 즉시 자동 업로드", type="primary", use_container_width=True):
@@ -338,9 +354,34 @@ if st.session_state.generated:
                 st.success(res_msg)
             else:
                 st.error(res_msg)
-        c_pub2.download_button("💾 블로그 포스팅(.txt) 다운로드", f"{edit_title}\n\n{edit_body}", f"{gen['kw']}_블로그포스팅.txt", use_container_width=True)
+        c_pub2.download_button("💾 구글 블로거 글(.txt) 다운로드", f"{edit_title}\n\n{edit_body}", f"{gen['kw']}_구글블로그.txt", use_container_width=True)
+
+    with t2:
+        st.subheader("🟢 네이버 블로그 상위노출 맞춤 리라이팅")
+        st.caption("구글 블로거 글과 중복 문서로 걸리지 않도록 친근한 구어체(~해요)와 짧은 문단, 기호 없는 깔끔한 형식으로 새로 작성합니다.")
+        if st.button("🔄 네이버 블로그 전용 글 새로 생성하기", type="primary", use_container_width=True):
+            with st.spinner("네이버 블로그 스타일로 새롭게 작성 중..."):
+                try:
+                    n_title, n_body = rewrite_for_naver(API_KEY, gen["kw"], gen["articles"])
+                    st.session_state.naver_post = {"title": n_title, "body": n_body}
+                except Exception as e:
+                    st.error(f"변환 오류: {e}")
+
+        if st.session_state.naver_post:
+            np_data = st.session_state.naver_post
+            st.markdown("**📌 네이버 제목 (오른쪽 복사 아이콘 클릭)**")
+            st.code(np_data["title"], language=None)
+            st.markdown("**📝 네이버 본문 + 해시태그 (오른쪽 복사 아이콘 클릭 후 바로 붙여넣기)**")
+            st.code(np_data["body"], language=None)
+            st.download_button("💾 네이버 블로그 글(.txt) 다운로드", f"{np_data['title']}\n\n{np_data['body']}", f"{gen['kw']}_네이버블로그.txt")
+
     with t3:
+        st.text_area("순수 대사 (복사해서 Vrew에 붙여넣기)", gen["pure"], height=450)
+        st.download_button("💾 순수 더빙 대사(.txt) 다운로드", gen["pure"], f"{gen['kw']}_유튜브순수대사.txt")
+
+    with t4:
         st.markdown(gen["guide"])
         st.download_button("💾 유튜브 기획·가이드(.txt) 다운로드", gen["guide"], f"{gen['kw']}_유튜브가이드.txt")
-    with t4:
+
+    with t5:
         st.text_area("수집된 최신 기사 및 출처 링크", gen["articles"], height=400)
