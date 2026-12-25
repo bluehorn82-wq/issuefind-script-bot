@@ -31,11 +31,7 @@ MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 def clean_and_format_post(content_text: str):
     raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
-    labels = []
-    for t in raw_tags:
-        if t not in labels:
-            labels.append(t)
-    labels = labels[:10]
+    labels = list(dict.fromkeys(raw_tags))[:10]
 
     lines_html = []
     for line in content_text.split("\n"):
@@ -105,7 +101,6 @@ def publish_to_blogger(title: str, content_text: str):
             return False, f"API 발행 오류 ({res.status_code}): {res.text}"
     except Exception as e:
         return False, f"연결 오류: {e}"
-
 def ask_gemini(api_key, prompt):
     client = genai.Client(api_key=api_key)
     last_err = None
@@ -123,10 +118,10 @@ def rewrite_for_naver(api_key, keyword, articles):
     당신은 일 방문자 3만 명의 친근하고 소통을 잘하는 네이버 파워블로거입니다.
     아래 '{keyword}' 관련 뉴스 자료를 바탕으로 **네이버 블로그 검색 상위 노출(C-Rank/DIA)에 최적화된 글**을 새롭게 작성하세요.
 
-    [작성 규칙 - 반드시 지킬 것]
+    [작성 규칙]
     1. 문체: 이웃에게 다정하게 이야기하듯 부드러운 구어체('~해요', '~했어요', '~인데요')를 사용하세요.
     2. 가독성: 스마트폰으로 읽기 편하게 2~3문장마다 반드시 빈 줄(엔터)을 넣어 문단을 짧게 나누세요.
-    3. 기호 금지: 본문 안에 '#', '##', '**', '-' 같은 마크다운 특수기호를 절대 쓰지 마세요. 소제목은 '1. 소제목 내용' 형태로 깔끔하게 적으세요.
+    3. 기호 금지: 본문 안에 '#', '##', '**', '-' 같은 마크다운 특수기호를 절대 쓰지 마세요. 소제목은 '1. 소제목 내용' 형태로 적으세요.
     4. 구성:
        - 첫 줄: 네이버 검색 유입이 잘 되는 제목 1개 (키워드 '{keyword}'를 앞쪽에 배치)
        - 본문: 공감형 인사말 -> 핵심 내용 3~4개 문단(중간에 [사진 추천: 검색할 이미지 설명] 표기) -> 요약 및 이웃 소통 질문
@@ -136,12 +131,52 @@ def rewrite_for_naver(api_key, keyword, articles):
     {articles}
     """
     raw = ask_gemini(api_key, prompt).strip()
-    # 혹시 남은 마크다운 기호 깔끔히 제거
     cleaned = raw.replace("**", "").replace("##", "").replace("###", "")
     lines = cleaned.splitlines()
     naver_title = lines[0].replace("제목:", "").strip() if lines else f"{keyword} 핵심 정리"
     naver_body = "\n".join(lines[1:]).strip() if len(lines) > 1 else cleaned
+    naver_body += "\n\n이 포스팅은 네이버 쇼핑 커넥트 활동의 일환으로, 판매 발생 시 수수료를 제공받습니다."
     return naver_title, naver_body
+
+def generate_shopping_connect_review(api_key, product_name, product_features, target_audience, affiliate_link):
+    prompt = f"""
+    당신은 구매 전환율이 매우 높은 대한민국 최고의 쇼핑 리뷰 전문 네이버 파워블로거입니다.
+    아래 상품 정보를 바탕으로 **네이버 블로그 검색 상위 노출과 실제 구매 클릭을 유도하는 리뷰/추천 글**을 작성하세요.
+
+    [상품 정보]
+    - 상품명: {product_name}
+    - 핵심 특징 및 장점: {product_features}
+    - 주요 추천 대상: {target_audience}
+
+    [작성 규칙 - 반드시 지킬 것]
+    1. 문체: 실제 사용해 보거나 꼼꼼히 비교 분석해 본 친근한 블로거의 구어체('~해요', '~더라고요', '~추천해요')를 사용하세요.
+    2. 기호 금지: '#', '##', '**', '-' 같은 마크다운 기호를 절대 쓰지 마세요. 소제목은 '1. 소제목' 형태로 깔끔하게 적으세요.
+    3. 구성:
+       - 첫 줄: 검색 키워드('{product_name}')가 앞쪽에 들어간 클릭을 부르는 제목 1개
+       - 도입부: 이 제품이 필요한 일상 속 고민과 공감 스토리 (3~4줄)
+       - 본문 1: 핵심 장점 3가지 분석 (스펙 나열이 아닌 실생활 체감 혜택 위주, 중간에 [사진 첨부: 제품 이미지] 표시)
+       - 본문 2: 이런 분들께 특히 추천해요 & 구매 전 체크포인트 (솔직한 장단점 균형)
+       - 마무리: 혜택가 및 상세 스펙 확인 유도 멘트
+       - 맨 마지막 줄: #추천태그 10개 한 줄 정리
+    """
+    raw = ask_gemini(api_key, prompt).strip()
+    cleaned = raw.replace("**", "").replace("##", "").replace("###", "")
+    lines = cleaned.splitlines()
+    s_title = lines[0].replace("제목:", "").strip() if lines else f"{product_name} 실사용 장점 및 가성비 추천 정리"
+    s_body = "\n".join(lines[1:]).strip() if len(lines) > 1 else cleaned
+
+    link_block = f"\n\n👉 {product_name} 상세 스펙 및 할인가 확인하기\n{affiliate_link}\n" if affiliate_link else "\n\n👉 [여기에 네이버 쇼핑 커넥트 링크를 붙여넣으세요]\n"
+    disclaimer = "\n이 포스팅은 네이버 쇼핑 커넥트 활동의 일환으로, 판매 발생 시 수수료를 제공받습니다."
+    
+    body_lines = s_body.splitlines()
+    if body_lines and body_lines[-1].strip().startswith("#"):
+        tags_line = body_lines[-1]
+        main_body = "\n".join(body_lines[:-1]).strip()
+        final_body = f"{main_body}{link_block}{disclaimer}\n\n{tags_line}"
+    else:
+        final_body = f"{s_body}{link_block}{disclaimer}"
+
+    return s_title, final_body
 
 G_HOST = "news" + ".google.com"
 Y_HOST = "www" + ".yna.co.kr"
@@ -172,6 +207,7 @@ CATEGORY_MAP = {
         "yna": f"https://{Y_HOST}/rss/sports.xml"
     }
 }
+
 def parse_feed(url, limit=12):
     res = requests.get(url, headers=HEADERS, timeout=10)
     res.encoding = "utf-8"
@@ -221,7 +257,6 @@ def fetch_keyword_articles(keyword):
     if not combined:
         raise ValueError("해당 키워드로 수집된 기사가 없습니다.")
     return "\n\n".join(combined)
-
 def generate_all_contents(api_key, category_name, keyword, news_context):
     prompt = f"""
     당신은 구독자 100만 명을 보유한 '{category_name}' 전문 유튜버이자, 일 방문자 5만 명의 파워블로거입니다.
@@ -268,120 +303,153 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
 
     return guide_part, pure_part, blog_title, blog_part
 
-st.title("🎬 유튜브 & 블로그 핫이슈 원스톱 자동 생성기")
+st.title("🎬 유튜브 & 블로그 핫이슈·쇼핑 커넥트 생성기")
 
 defaults = {
     "trends": [], "breaking": [], "top10_keywords": [], "selected_kw": "",
-    "current_cat": "🔥 종합 (전체 핫이슈)", "generated": None, "naver_post": None
+    "current_cat": "🔥 종합 (전체 핫이슈)", "generated": None, "naver_post": None, "shop_review": None
 }
 for key, default in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = default
 
-st.header("1단계: 분야 선택 & 핵심 키워드 TOP 10 추출")
-selected_category = st.selectbox("분야 선택:", list(CATEGORY_MAP.keys()))
+main_tab1, main_tab2 = st.tabs(["📰 핫이슈 콘텐츠 & 구글·네이버 자동발행", "🛍️ 네이버 쇼핑 커넥트 수익 리뷰 생성기"])
 
-if st.button(f"🔄 [{selected_category}] 뉴스 수집 및 키워드 10개 뽑기", type="primary"):
-    if not API_KEY:
-        st.warning("API 키를 설정해 주세요.")
-    else:
-        with st.spinner("수집 및 분석 중..."):
-            try:
-                g_list, k_list = fetch_category_news(selected_category)
-                st.session_state.trends, st.session_state.breaking = g_list, k_list
-                st.session_state.current_cat = selected_category
-                st.session_state.top10_keywords = extract_top10_keywords(API_KEY, selected_category, g_list + k_list)
-                st.success(f"뉴스 {len(g_list + k_list)}건 수집 및 키워드 10개 추출 완료")
-            except Exception as e:
-                st.error(f"오류: {e}")
+with main_tab1:
+    st.header("1단계: 분야 선택 & 핵심 키워드 TOP 10 추출")
+    selected_category = st.selectbox("분야 선택:", list(CATEGORY_MAP.keys()))
 
-if st.session_state.top10_keywords:
-    cols = st.columns(5)
-    for idx, kw in enumerate(st.session_state.top10_keywords):
-        with cols[idx % 5]:
-            if st.button(f"#{idx+1} {kw}", key=f"kw_{idx}", use_container_width=True):
-                st.session_state.selected_kw = kw
-
-if st.session_state.trends or st.session_state.breaking:
-    with st.expander("📰 수집된 실시간 뉴스 원문 보기"):
-        c1, c2 = st.columns(2)
-        with c1:
-            for i, t in enumerate(st.session_state.trends, 1):
-                st.write(f"{i}. {t}")
-        with c2:
-            for i, k in enumerate(st.session_state.breaking, 1):
-                st.write(f"{i}. {k}")
-
-st.divider()
-st.header("2단계: 유튜브 대본 & 블로그 포스팅 동시 생성")
-selected_keyword = st.text_input("키워드 입력:", value=st.session_state.selected_kw)
-
-if st.button("✨ 유튜브 대본 + 블로그 글 한 번에 생성하기", type="primary"):
-    if not API_KEY or not selected_keyword:
-        st.warning("API 키와 키워드를 확인해 주세요.")
-    else:
-        with st.spinner("유튜브 5분 대본과 블로그 포스팅을 동시에 작성 중..."):
-            try:
-                articles = fetch_keyword_articles(selected_keyword)
-                guide, pure, b_title, blog = generate_all_contents(API_KEY, st.session_state.current_cat, selected_keyword, articles)
-                st.session_state.generated = {
-                    "kw": selected_keyword, "guide": guide, "pure": pure,
-                    "b_title": b_title, "blog": blog, "articles": articles
-                }
-                st.session_state.naver_post = None
-            except Exception as e:
-                st.error(f"오류: {e}")
-
-if st.session_state.generated:
-    gen = st.session_state.generated
-    t1, t2, t3, t4, t5 = st.tabs([
-        "✍️ 구글 블로거 자동발행",
-        "🟢 네이버 블로그 전용 변환",
-        "🎙️ Vrew 순수 더빙 대사",
-        "📝 유튜브 제목·썸네일·가이드",
-        "📰 참고 기사 및 원문 링크"
-    ])
-    with t1:
-        st.subheader("🚀 구글 블로거 원클릭 자동 발행")
-        edit_title = st.text_input("구글 블로거 제목:", value=gen["b_title"])
-        edit_body = st.text_area("구글 블로거 본문:", value=gen["blog"], height=380)
-        
-        c_pub1, c_pub2 = st.columns(2)
-        if c_pub1.button("📤 구글 블로거 즉시 자동 업로드", type="primary", use_container_width=True):
-            with st.spinner("태그 추출 및 구글 블로거 업로드 중..."):
-                ok, res_msg = publish_to_blogger(edit_title, edit_body)
-            if ok:
-                st.success(res_msg)
-            else:
-                st.error(res_msg)
-        c_pub2.download_button("💾 구글 블로거 글(.txt) 다운로드", f"{edit_title}\n\n{edit_body}", f"{gen['kw']}_구글블로그.txt", use_container_width=True)
-
-    with t2:
-        st.subheader("🟢 네이버 블로그 상위노출 맞춤 리라이팅")
-        st.caption("구글 블로거 글과 중복 문서로 걸리지 않도록 친근한 구어체(~해요)와 짧은 문단, 기호 없는 깔끔한 형식으로 새로 작성합니다.")
-        if st.button("🔄 네이버 블로그 전용 글 새로 생성하기", type="primary", use_container_width=True):
-            with st.spinner("네이버 블로그 스타일로 새롭게 작성 중..."):
+    if st.button(f"🔄 [{selected_category}] 뉴스 수집 및 키워드 10개 뽑기", type="primary"):
+        if not API_KEY:
+            st.warning("API 키를 설정해 주세요.")
+        else:
+            with st.spinner("수집 및 분석 중..."):
                 try:
-                    n_title, n_body = rewrite_for_naver(API_KEY, gen["kw"], gen["articles"])
-                    st.session_state.naver_post = {"title": n_title, "body": n_body}
+                    g_list, k_list = fetch_category_news(selected_category)
+                    st.session_state.trends, st.session_state.breaking = g_list, k_list
+                    st.session_state.current_cat = selected_category
+                    st.session_state.top10_keywords = extract_top10_keywords(API_KEY, selected_category, g_list + k_list)
+                    st.success(f"뉴스 {len(g_list + k_list)}건 수집 및 키워드 10개 추출 완료")
                 except Exception as e:
-                    st.error(f"변환 오류: {e}")
+                    st.error(f"오류: {e}")
 
-        if st.session_state.naver_post:
-            np_data = st.session_state.naver_post
-            st.markdown("**📌 네이버 제목 (오른쪽 복사 아이콘 클릭)**")
-            st.code(np_data["title"], language=None)
-            st.markdown("**📝 네이버 본문 + 해시태그 (오른쪽 복사 아이콘 클릭 후 바로 붙여넣기)**")
-            st.code(np_data["body"], language=None)
-            st.download_button("💾 네이버 블로그 글(.txt) 다운로드", f"{np_data['title']}\n\n{np_data['body']}", f"{gen['kw']}_네이버블로그.txt")
+    if st.session_state.top10_keywords:
+        cols = st.columns(5)
+        for idx, kw in enumerate(st.session_state.top10_keywords):
+            with cols[idx % 5]:
+                if st.button(f"#{idx+1} {kw}", key=f"kw_{idx}", use_container_width=True):
+                    st.session_state.selected_kw = kw
 
-    with t3:
-        st.text_area("순수 대사 (복사해서 Vrew에 붙여넣기)", gen["pure"], height=450)
-        st.download_button("💾 순수 더빙 대사(.txt) 다운로드", gen["pure"], f"{gen['kw']}_유튜브순수대사.txt")
+    if st.session_state.trends or st.session_state.breaking:
+        with st.expander("📰 수집된 실시간 뉴스 원문 보기"):
+            c1, c2 = st.columns(2)
+            with c1:
+                for i, t in enumerate(st.session_state.trends, 1):
+                    st.write(f"{i}. {t}")
+            with c2:
+                for i, k in enumerate(st.session_state.breaking, 1):
+                    st.write(f"{i}. {k}")
 
-    with t4:
-        st.markdown(gen["guide"])
-        st.download_button("💾 유튜브 기획·가이드(.txt) 다운로드", gen["guide"], f"{gen['kw']}_유튜브가이드.txt")
+    st.divider()
+    st.header("2단계: 유튜브 대본 & 블로그 포스팅 동시 생성")
+    selected_keyword = st.text_input("키워드 입력:", value=st.session_state.selected_kw)
 
-    with t5:
-        st.text_area("수집된 최신 기사 및 출처 링크", gen["articles"], height=400)
+    if st.button("✨ 유튜브 대본 + 블로그 글 한 번에 생성하기", type="primary"):
+        if not API_KEY or not selected_keyword:
+            st.warning("API 키와 키워드를 확인해 주세요.")
+        else:
+            with st.spinner("유튜브 5분 대본과 블로그 포스팅을 동시에 작성 중..."):
+                try:
+                    articles = fetch_keyword_articles(selected_keyword)
+                    guide, pure, b_title, blog = generate_all_contents(API_KEY, st.session_state.current_cat, selected_keyword, articles)
+                    st.session_state.generated = {
+                        "kw": selected_keyword, "guide": guide, "pure": pure,
+                        "b_title": b_title, "blog": blog, "articles": articles
+                    }
+                    st.session_state.naver_post = None
+                except Exception as e:
+                    st.error(f"오류: {e}")
+
+    if st.session_state.generated:
+        gen = st.session_state.generated
+        t1, t2, t3, t4, t5 = st.tabs([
+            "✍️ 구글 블로거 자동발행",
+            "🟢 네이버 블로그 전용 변환",
+            "🎙️ Vrew 순수 더빙 대사",
+            "📝 유튜브 제목·썸네일·가이드",
+            "📰 참고 기사 및 원문 링크"
+        ])
+        with t1:
+            st.subheader("🚀 구글 블로거 원클릭 자동 발행")
+            edit_title = st.text_input("구글 블로거 제목:", value=gen["b_title"])
+            edit_body = st.text_area("구글 블로거 본문:", value=gen["blog"], height=380)
+            
+            c_pub1, c_pub2 = st.columns(2)
+            if c_pub1.button("📤 구글 블로거 즉시 자동 업로드", type="primary", use_container_width=True):
+                with st.spinner("태그 추출 및 구글 블로거 업로드 중..."):
+                    ok, res_msg = publish_to_blogger(edit_title, edit_body)
+                if ok:
+                    st.success(res_msg)
+                else:
+                    st.error(res_msg)
+            c_pub2.download_button("💾 구글 블로거 글(.txt) 다운로드", f"{edit_title}\n\n{edit_body}", f"{gen['kw']}_구글블로그.txt", use_container_width=True)
+
+        with t2:
+            st.subheader("🟢 네이버 블로그 상위노출 맞춤 리라이팅")
+            st.caption("구글 블로거 글과 중복 문서로 걸리지 않도록 친근한 구어체(~해요)와 짧은 문단, 공정위 문구 포함 형식으로 새로 작성합니다.")
+            if st.button("🔄 네이버 블로그 전용 글 새로 생성하기", type="primary", use_container_width=True):
+                with st.spinner("네이버 블로그 스타일로 새롭게 작성 중..."):
+                    try:
+                        n_title, n_body = rewrite_for_naver(API_KEY, gen["kw"], gen["articles"])
+                        st.session_state.naver_post = {"title": n_title, "body": n_body}
+                    except Exception as e:
+                        st.error(f"변환 오류: {e}")
+
+            if st.session_state.naver_post:
+                np_data = st.session_state.naver_post
+                st.markdown("**📌 네이버 제목 (오른쪽 복사 아이콘 클릭)**")
+                st.code(np_data["title"], language=None)
+                st.markdown("**📝 네이버 본문 + 공정위 문구 + 태그 (오른쪽 복사 아이콘 클릭 후 바로 붙여넣기)**")
+                st.code(np_data["body"], language=None)
+                st.download_button("💾 네이버 블로그 글(.txt) 다운로드", f"{np_data['title']}\n\n{np_data['body']}", f"{gen['kw']}_네이버블로그.txt")
+
+        with t3:
+            st.text_area("순수 대사 (복사해서 Vrew에 붙여넣기)", gen["pure"], height=450)
+            st.download_button("💾 순수 더빙 대사(.txt) 다운로드", gen["pure"], f"{gen['kw']}_유튜브순수대사.txt")
+
+        with t4:
+            st.markdown(gen["guide"])
+            st.download_button("💾 유튜브 기획·가이드(.txt) 다운로드", gen["guide"], f"{gen['kw']}_유튜브가이드.txt")
+
+        with t5:
+            st.text_area("수집된 최신 기사 및 출처 링크", gen["articles"], height=400)
+
+with main_tab2:
+    st.subheader("🛍️ 네이버 쇼핑 커넥트 고전환 리뷰 자동 생성기")
+    st.caption("네이버 브랜드 커넥트에서 발급받은 상품명과 링크를 입력하면, 검색 상위 노출용 구어체 후기와 공정위 필수 문구가 완성됩니다.")
+
+    sc_name = st.text_input("상품명 (예: 로보락 S8 MaxV Ultra 로봇청소기):", placeholder="검색 키워드가 될 정확한 상품명을 적어주세요")
+    sc_feat = st.text_area("상품 핵심 특징 / 장점 / 가격 혜택 (간단히 메모):", placeholder="예: 자동 물걸레 세척 및 건조, 흡입력 10000Pa, 오늘 브랜드데이 20만원 할인 중", height=100)
+    sc_col1, sc_col2 = st.columns(2)
+    sc_target = sc_col1.text_input("추천 대상:", value="맞벌이 부부, 육아 가정, 집안일 시간을 줄이고 싶은 분")
+    sc_link = sc_col2.text_input("네이버 쇼핑 커넥트 발급 링크:", placeholder="https://naver.me...")
+
+    if st.button("✨ 쇼핑 커넥트 수익형 리뷰 생성하기", type="primary", use_container_width=True):
+        if not API_KEY or not sc_name:
+            st.warning("API 키와 상품명을 입력해 주세요.")
+        else:
+            with st.spinner("구매 전환율을 높이는 네이버 블로그 리뷰 작성 중..."):
+                try:
+                    r_title, r_body = generate_shopping_connect_review(API_KEY, sc_name, sc_feat, sc_target, sc_link)
+                    st.session_state.shop_review = {"title": r_title, "body": r_body, "name": sc_name}
+                except Exception as e:
+                    st.error(f"생성 오류: {e}")
+
+    if st.session_state.shop_review:
+        sr = st.session_state.shop_review
+        st.divider()
+        st.markdown("**📌 네이버 블로그 제목 (오른쪽 복사 아이콘 클릭)**")
+        st.code(sr["title"], language=None)
+        st.markdown("**📝 네이버 블로그 본문 + 상품 링크 + 공정위 문구 + 태그 (오른쪽 복사 아이콘 클릭)**")
+        st.code(sr["body"], language=None)
+        st.download_button("💾 리뷰 글(.txt) 다운로드", f"{sr['title']}\n\n{sr['body']}", f"{sr['name']}_쇼핑커넥트리뷰.txt")
