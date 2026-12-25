@@ -1,1 +1,192 @@
+import os, re, urllib.parse
+from datetime import datetime, timedelta
+import requests
+from bs4 import BeautifulSoup
+from google import genai
+
+API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+CLIENT_ID = os.environ.get("BLOGGER_CLIENT_ID", "").strip()
+CLIENT_SECRET = os.environ.get("BLOGGER_CLIENT_SECRET", "").strip()
+REFRESH_TOKEN = os.environ.get("BLOGGER_REFRESH_TOKEN", "").strip()
+BLOG_ID = os.environ.get("BLOGGER_BLOG_ID", "").strip()
+TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+G_HOST = "news" + ".google.com"
+Y_HOST = "www" + ".yna.co.kr"
+
+def send_telegram(msg: str):
+    if not TG_TOKEN or not TG_CHAT_ID:
+        return
+    try:
+        host = "api" + ".telegram.org"
+        url = f"https://{host}/bot{TG_TOKEN}/sendMessage"
+        requests.post(url, data={"chat_id": TG_CHAT_ID, "text": msg, "disable_web_page_preview": True}, timeout=10)
+    except Exception:
+        pass
+
+def ask_gemini(prompt: str) -> str:
+    client = genai.Client(api_key=API_KEY)
+    last_err = None
+    for m in MODELS:
+        try:
+            res = client.models.generate_content(model=m, contents=prompt)
+            return res.text.strip()
+        except Exception as e:
+            last_err = e
+            continue
+    raise last_err
+
+def get_access_token() -> str:
+    auth_host = "oauth2" + ".googleapis.com"
+    res = requests.post(f"https://{auth_host}/token", data={
+        "client_id": CLIENT_ID,
+        "client_secret": CLIENT_SECRET,
+        "refresh_token": REFRESH_TOKEN,
+        "grant_type": "refresh_token"
+    }, timeout=10).json()
+    token = res.get("access_token")
+    if not token:
+        raise RuntimeError(f"토큰 발급 실패: {res}")
+    return token
+
+def get_recent_post_titles(access_token: str) -> list:
+    try:
+        api_host = "www" + ".googleapis.com"
+        url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts?maxResults=12"
+        res = requests.get(url, headers={"Authorization": f"Bearer {access_token}"}, timeout=10).json()
+        return [item.get("title", "") for item in res.get("items", [])]
+    except Exception:
+        return []
+
+def fetch_hot_trends():
+    """구글 트렌드 한국 실시간 급상승 검색어 + 경제/IT 주요 헤드라인 교차 수집"""
+    trends = []
+    try:
+        t_host = "trends" + ".google.co.kr"
+        t_url = f"https://{t_host}/trending/rss?geo=KR"
+        r = requests.get(t_url, headers=HEADERS, timeout=10)
+        r.encoding = "utf-8"
+        soup = BeautifulSoup(r.text, "html.parser")
+        for item in soup.find_all("item")[:15]:
+            title = item.find("title")
+            traffic = item.find("ht:approx_traffic")
+            if title:
+                t_str = f" (검색량 {traffic.get_text(strip=True)})" if traffic else ""
+                trends.append(f"[실시간급상승] {title.get_text(strip=True)}{t_str}")
+    except Exception:
+        pass
+
+    for sec in ["economy", "industry"]:
+        try:
+            r = requests.get(f"https://{Y_HOST}/rss/{sec}.xml", headers=HEADERS, timeout=10)
+            r.encoding = "utf-8"
+            soup = BeautifulSoup(r.text, "html.parser")
+            for item in soup.find_all("item")[:10]:
+                t = item.find("title")
+                if t:
+                    trends.append(f"[주요뉴스] {t.get_text(strip=True)}")
+        except Exception:
+            pass
+    return trends
+
+def clean_and_format_post(content_text: str):
+    raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
+    labels = []
+    for t in raw_tags:
+        if t not in labels:
+            labels.append(t)
+    labels = labels[:10]
+
+    lines_html = []
+    for line in content_text.split("\n"):
+        s = line.strip()
+        if not s or "추천 해시태그" in s or "해시태그 10개" in s:
+            continue
+        if s.startswith("#") and not s.startswith("##"):
+            continue
+        s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
+        if s.startswith("### "):
+            lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; color:#222; font-weight:700;'>{s[4:].replace('#','').replace('*','').strip()}</h3>")
+        elif s.startswith("## "):
+            lines_html.append(f"<h2 style='margin-top:32px; margin-bottom:12px; font-size:22px; color:#111; border-bottom:2px solid #eee; padding-bottom:6px; font-weight:700;'>{s[3:].replace('#','').replace('*','').strip()}</h2>")
+        elif s.startswith("- ") or s.startswith("* "):
+            lines_html.append(f"<p style='line-height:1.8; font-size:16px; color:#333; margin-left:12px; margin-bottom:8px;'>• {s[2:].replace('*','').strip()}</p>")
+        else:
+            lines_html.append(f"<p style='line-height:1.85; font-size:16px; color:#333; margin-bottom:14px;'>{s.replace('##','').replace('**','').strip()}</p>")
+    return "".join(lines_html), labels
+
+def main():
+    kst_now = datetime.utcnow() + timedelta(hours=9)
+    time_label = "아침" if kst_now.hour < 12 else "저녁"
+
+    access_token = get_access_token()
+    recent_titles = get_recent_post_titles(access_token)
+    hot_list = fetch_hot_trends()
+
+    kw_prompt = f"""
+    아래는 지금 대한민국에서 실시간으로 검색량이 급상승 중인 키워드와 주요 경제/IT 뉴스입니다.
+    {chr(10).join(hot_list)}
+
+    [최근 이미 작성한 글 제목 (아래 주제와 겹치는 키워드는 절대 제외)]
+    {chr(10).join(recent_titles)}
+
+    위 목록에서 1) 오늘 대중의 검색 관심이 가장 뜨겁고, 2) 구글 애드센스 정책에 안전하며(범죄/사고/자극적 가십 제외), 3) 사람들이 정보를 찾아 읽을 만한 최고의 핵심 키워드 단 1개만 뽑아 출력하세요. 다른 설명이나 기호는 절대 쓰지 마세요.
+    """
+    best_kw = re.sub(r"[\n\r\d\.\-\*\#]", "", ask_gemini(kw_prompt)).strip()
+
+    search_url = f"https://{G_HOST}/rss/search?q={urllib.parse.quote(best_kw)}&hl=ko&gl=KR&ceid=KR:ko"
+    r = requests.get(search_url, headers=HEADERS, timeout=10)
+    r.encoding = "utf-8"
+    soup = BeautifulSoup(r.text, "html.parser")
+    articles = [f"- {i.find('title').get_text(strip=True)}" for i in soup.find_all("item")[:8] if i.find("title")]
+
+    blog_prompt = f"""
+    당신은 일 방문자 5만 명의 전문 파워블로거입니다.
+    '{best_kw}' 관련 아래 최신 뉴스를 바탕으로 구글 SEO 최적화 블로그 포스팅을 작성하세요.
+    반드시 첫 줄에는 'TITLE: 검색에 잘 걸리는 매력적인 제목' 형식으로 적고, 둘째 줄부터 본문을 작성하세요.
+    - 서론: 독자 공감 도입부
+    - 본론 (## 소제목 3~4개 구성): 핵심 팩트, 배경 및 원인, 시장/대중 반응, 향후 전망
+    - 결론 및 요약: 핵심 3줄 요약
+    - 맨 마지막 줄: #키워드 형태의 추천 해시태그 10개 한 줄 정리
+
+    [참고 뉴스]
+    {chr(10).join(articles)}
+    """
+    raw_post = ask_gemini(blog_prompt)
+    lines = raw_post.splitlines()
+    title = f"{best_kw} 핵심 정리 및 최신 이슈 전망"
+    body = raw_post
+    if lines and lines[0].upper().startswith("TITLE:"):
+        title = lines[0].split(":", 1)[1].replace("#", "").replace("*", "").strip()
+        body = "\n".join(lines[1:]).strip()
+
+    html_body, labels = clean_and_format_post(body)
+    api_host = "www" + ".googleapis.com"
+    post_url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts/"
+    res = requests.post(
+        post_url,
+        headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+        json={"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": html_body, "labels": labels},
+        timeout=15
+    )
+    if res.status_code in (200, 201):
+        live_url = res.json().get("url", "")
+        top_preview = ", ".join([x.replace("[실시간급상승] ", "").replace("[주요뉴스] ", "")[:12] for x in hot_list[:5]])
+        send_telegram(
+            f"✍️ [{time_label} 무인 블로그 자동 발행 완료]\n"
+            f"• 선별 키워드: {best_kw}\n"
+            f"• 제목: {title}\n"
+            f"• 자동 태그: {', '.join(labels)}\n"
+            f"• 수집 트렌드 후보: {top_preview}\n"
+            f"🔗 {live_url}"
+        )
+    else:
+        send_telegram(f"⚠️ [블로거 자동 발행 실패]\n{res.text}")
+        raise RuntimeError(res.text)
+
+if __name__ == "__main__":
+    main()
 
