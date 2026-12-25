@@ -29,7 +29,7 @@ with st.sidebar:
         st.warning("⚠️ 구글 블로거 자동발행 Secrets 미설정")
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-MODELS = ["gemini-2.5-flash", "gemini-2.5-pro"]
+MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"]
 
 def publish_to_blogger(title: str, content_text: str):
     if not GMAIL_USER or not GMAIL_APP_PASS or not BLOGGER_POST_EMAIL:
