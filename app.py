@@ -4,17 +4,15 @@ from bs4 import BeautifulSoup
 import urllib.parse
 import re
 import time
-import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
 from google import genai
 
 st.set_page_config(page_title="유튜브 & 블로그 핫이슈 자동 생성기", page_icon="🎬", layout="wide")
 
 API_KEY = str(st.secrets["GEMINI_API_KEY"]).strip() if "GEMINI_API_KEY" in st.secrets else ""
-GMAIL_USER = str(st.secrets.get("GMAIL_USER", "")).strip()
-GMAIL_APP_PASS = str(st.secrets.get("GMAIL_APP_PASS", "")).strip()
-BLOGGER_POST_EMAIL = str(st.secrets.get("BLOGGER_POST_EMAIL", "")).strip()
+BLOGGER_CLIENT_ID = str(st.secrets.get("BLOGGER_CLIENT_ID", "")).strip()
+BLOGGER_CLIENT_SECRET = str(st.secrets.get("BLOGGER_CLIENT_SECRET", "")).strip()
+BLOGGER_REFRESH_TOKEN = str(st.secrets.get("BLOGGER_REFRESH_TOKEN", "")).strip()
+BLOGGER_BLOG_ID = str(st.secrets.get("BLOGGER_BLOG_ID", "")).strip()
 
 with st.sidebar:
     st.header("🔑 API 및 블로그 설정")
@@ -23,18 +21,32 @@ with st.sidebar:
     else:
         API_KEY = st.text_input("Gemini API 키:", type="password").strip()
         
-    if GMAIL_USER and GMAIL_APP_PASS and BLOGGER_POST_EMAIL:
-        st.success("✅ 구글 블로거 자동발행 연결 완료")
+    if all([BLOGGER_CLIENT_ID, BLOGGER_CLIENT_SECRET, BLOGGER_REFRESH_TOKEN, BLOGGER_BLOG_ID]):
+        st.success("✅ 구글 블로거 API 연결 완료")
     else:
-        st.warning("⚠️ 구글 블로거 자동발행 Secrets 미설정")
+        st.warning("⚠️ 구글 블로거 Secrets 미설정")
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 def publish_to_blogger(title: str, content_text: str):
-    if not GMAIL_USER or not GMAIL_APP_PASS or not BLOGGER_POST_EMAIL:
-        return False, "스트림릿 Secrets에 GMAIL_USER, GMAIL_APP_PASS, BLOGGER_POST_EMAIL을 먼저 등록해 주세요."
+    if not all([BLOGGER_CLIENT_ID, BLOGGER_CLIENT_SECRET, BLOGGER_REFRESH_TOKEN, BLOGGER_BLOG_ID]):
+        return False, "스트림릿 Secrets에 BLOGGER_CLIENT_ID, SECRET, REFRESH_TOKEN, BLOG_ID 4개를 등록해 주세요."
+
     try:
+        auth_host = "oauth2" + ".googleapis.com"
+        token_url = f"https://{auth_host}/token"
+        token_res = requests.post(token_url, data={
+            "client_id": BLOGGER_CLIENT_ID,
+            "client_secret": BLOGGER_CLIENT_SECRET,
+            "refresh_token": BLOGGER_REFRESH_TOKEN,
+            "grant_type": "refresh_token"
+        }, timeout=10).json()
+
+        access_token = token_res.get("access_token")
+        if not access_token:
+            return False, f"인증 토큰 갱신 실패: {token_res}"
+
         lines_html = []
         for line in content_text.split("\n"):
             s = line.strip()
@@ -47,22 +59,28 @@ def publish_to_blogger(title: str, content_text: str):
                 lines_html.append(f"<h2 style='margin-top:28px; color:#111;'>{s[3:]}</h2>")
             else:
                 lines_html.append(f"<p style='line-height:1.8; font-size:16px; color:#333;'>{s}</p>")
-                
-        html_body = "".join(lines_html)
-        msg = MIMEMultipart("alternative")
-        msg["Subject"] = title
-        msg["From"] = GMAIL_USER
-        msg["To"] = BLOGGER_POST_EMAIL
-        msg.attach(MIMEText(html_body, "html", "utf-8"))
 
-        smtp_host = "smtp" + ".gmail.com"
-        with smtplib.SMTP_SSL(smtp_host, 465) as server:
-            server.login(GMAIL_USER, GMAIL_APP_PASS)
-            server.sendmail(GMAIL_USER, BLOGGER_POST_EMAIL, msg.as_string())
+        api_host = "www" + ".googleapis.com"
+        post_url = f"https://{api_host}/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts/"
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "kind": "blogger#post",
+            "blog": {"id": BLOGGER_BLOG_ID},
+            "title": title,
+            "content": "".join(lines_html)
+        }
 
-        return True, "✅ 구글 블로거에 자동 업로드 완료! (약 10초 뒤 블로그에 게시됩니다)"
+        res = requests.post(post_url, headers=headers, json=payload, timeout=15)
+        if res.status_code in (200, 201):
+            live_url = res.json().get("url", "")
+            return True, f"✅ 구글 블로거 게시 완료! 바로 보기: {live_url}"
+        else:
+            return False, f"API 발행 오류 ({res.status_code}): {res.text}"
     except Exception as e:
-        return False, f"발행 오류: {e}"
+        return False, f"연결 오류: {e}"
 
 def ask_gemini(api_key, prompt):
     client = genai.Client(api_key=api_key)
