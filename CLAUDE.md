@@ -17,7 +17,8 @@
 - 핫딜은 `history/deals.json`에 있는 최근 6회 상품을 제외한다. 사용자가 핫딜 전용 블로그를 새로 만들면 Secrets에 `DEAL_BLOG_ID`를 넣어 그 블로그에 발행한다. `BLOGGER_BLOG_ID`(지금 블로그)를 쓰지 않는다.
 - 경제 브리핑과 네이버 초안은 `unknown_numbers`로 자료에 없는 숫자를 걸러낸다.
 - 모든 블로그 글 맨 위에 `images.py`가 무료 자료사진 1장을 넣는다. Secrets에 `PEXELS_API_KEY`가 있으면 Pexels, 없으면 위키미디어 공용 사진(CC0/퍼블릭 도메인/CC BY/CC BY-SA)만 출처와 함께 쓴다. 뉴스 사진이나 인물 사진은 쓰지 않는다.
-- 시험은 `economy_post.yml`, `life_post.yml`, `issue_noon_post.yml`, `naver_idea.yml`을 dry_run=true로 돌린다. `deal_post.yml`도 dry_run이 있다. `auto_post.yml`은 시험 모드가 없어 실행하면 실제로 발행된다.
+- 블로그 글은 발행 전에 `review.py`가 다른 AI로 검수한다(사용자 요청). `GROQ_API_KEY`가 있으면 Groq, 없으면 다른 Gemini 모델. 두 번 고쳐도 통과 못 하면 발행하지 않고 텔레그램으로 알린다. 검수를 끄거나 느슨하게 바꾸지 않는다.
+- 시험은 `economy_post.yml`, `life_post.yml`, `issue_noon_post.yml`, `naver_idea.yml`을 dry_run=true로 돌린다. `deal_post.yml`도 dry_run이 있다. `auto_post.yml`도 dry_run이 있지만 기본값이 꺼짐이라 그냥 실행하면 실제로 발행된다.
 
 ## 진행 중 (2026-12-26)
 - 알리익스프레스: 어필리에이트 API 승인 대기. 승인되면 Secrets에 ALI_APP_KEY, ALI_APP_SECRET, ALI_TRACKING_ID를 넣고 핫딜(텔레그램 또는 새 핫딜 블로그)에 연결.

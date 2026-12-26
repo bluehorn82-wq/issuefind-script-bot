@@ -207,6 +207,14 @@ def main():
     if text.count("## ") < 3:
         raise RuntimeError("글이 제대로 만들어지지 않았습니다.")
 
+    from review import review
+    cited = sorted({int(n) for line in re.findall(r"\[NEWS_ID[^\]]*\]", text) for n in re.findall(r"\d+", line) if 0 < int(n) <= len(news)})
+    cited_txt = "\n".join(f"[뉴스 {i}] {news[i - 1]['title']}\n  {news[i - 1]['desc']}" for i in cited)
+    headline, text = review(title[len(prefix):].strip(), text, f"오늘: {now.year}년 {now.month}월 {now.day}일\n[시세]\n{market_txt}\n[뉴스]\n{cited_txt}")
+    title = f"{prefix} {headline}"
+    if text.count("## ") < 3:
+        raise RuntimeError("검수 뒤 남은 내용이 부족합니다.")
+
     photo = image_html(title.split("]", 1)[-1].strip())
     content = photo
     if market:

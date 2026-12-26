@@ -7,6 +7,7 @@ from auto_blog import BLOG_ID, ask_gemini, build_labels, get_access_token, send_
 from auto_economy_blog import API, DRY_RUN, KST, body_html, unknown_numbers
 import auto_naver_idea as src
 from images import image_html
+from review import review
 
 MODES = {
     "life": {"label": "생활정보", "mark": "life-post", "icon": "🏠", "feeds": ("society", "economy", "health", "culture", "local"),
@@ -125,7 +126,7 @@ def main():
     print(f"[후보] {len(news)}건", flush=True)
     arts = pick(news, src.fetch_trends(), titles)
     bodies = [(a, src.fetch_article(a["url"])) for a in arts]
-    bodies = [(a, b) for a, b in bodies if b]
+    bodies = [(a, b if i == 0 else b[:1500]) for i, (a, b) in enumerate(bodies) if b]
     if not bodies:
         send_telegram(f"ℹ️ [{LABEL}] 오늘은 쓸 만한 기사가 없어 발행을 건너뛰었습니다.") if not DRY_RUN else print("쓸 만한 기사 없음", flush=True)
         return
@@ -158,6 +159,7 @@ def main():
         print(f"[형식 확인] {attempt + 1}번째 글이 기준 미달 ({len(text)}자, 소제목 {text.count('## ')}개)\n{text[:300]}", flush=True)
     else:
         raise RuntimeError("글이 제대로 만들어지지 않았습니다.")
+    title, text = review(title, text, source)
     links = "".join(f"<li><a href='{html.escape(a['url'], quote=True)}' target='_blank' rel='noopener noreferrer'>{html.escape(a['title'])} (연합뉴스)</a></li>" for a in arts)
     photo = image_html(title, used)
     content = photo + body_html(text, []) + f"<p style='font-size:14px; margin-top:28px;'><b>참고한 기사</b></p><ul style='font-size:14px;'>{links}</ul>"

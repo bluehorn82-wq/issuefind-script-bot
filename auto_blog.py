@@ -180,9 +180,17 @@ def main():
         title = lines[0].split(":", 1)[1].replace("#", "").replace("*", "").strip()
         body = "\n".join(lines[1:]).strip()
 
+    from review import review
+    title, body = review(title, body, f"오늘: {kst_now.year}년 {kst_now.month}월 {kst_now.day}일\n" + "\n".join(articles),
+                         note="자료는 뉴스 제목뿐입니다. 제목에서 확인되지 않는 구체적 사실은 문제로 보고, 일반적인 배경 설명은 괜찮습니다.")
+    if len(body) < 300:
+        raise RuntimeError("검수 뒤 남은 내용이 부족합니다.")
     html_body, labels = clean_and_format_post(body)
     from images import image_html
     html_body = image_html(title) + html_body
+    if os.environ.get("DRY_RUN", "").lower() in ("1", "true"):
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{body}\n===== 끝 =====", flush=True)
+        return
     api_host = "www" + ".googleapis.com"
     post_url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts/"
     body_payload = {"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": html_body, "labels": labels}
