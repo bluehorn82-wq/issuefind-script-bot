@@ -81,6 +81,16 @@ def fetch_article(url: str) -> str:
     return ""
 
 def pick_topics(news: list, trends: list) -> list:
+    """분야마다 1개씩 고르고, 빠진 분야가 있으면 그 분야만 한 번 더 고름"""
+    picks = choose(news, trends)
+    rest = [n for n in news if n["cat"] not in {p["art"]["cat"] for p in picks}]
+    if rest:
+        picks += choose(rest, trends)
+    if not picks:
+        raise RuntimeError("글감을 고르지 못했습니다.")
+    return picks
+
+def choose(news: list, trends: list) -> list:
     cats = [c for c in FEEDS if any(n["cat"] == c for n in news)]
     listing = "\n".join(f"[{i}] ({n['cat']}) {n['title']} / {n['desc']}" for i, n in enumerate(news, 1))
     prompt = f"""
@@ -116,7 +126,7 @@ def pick_topics(news: list, trends: list) -> list:
                 return picks
         except (AttributeError, ValueError, KeyError, TypeError) as e:
             print(f"[글감 선택 결과 해석 실패] {e}", flush=True)
-    raise RuntimeError("글감을 고르지 못했습니다.")
+    return []
 
 def write_draft(pick: dict, body: str, now: datetime) -> str:
     art = pick["art"]

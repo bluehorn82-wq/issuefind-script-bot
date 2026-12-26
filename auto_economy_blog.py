@@ -99,6 +99,10 @@ def unknown_numbers(text: str, source: str) -> list:
     def nums(s):
         return {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
     known = nums(source)
+    # 기사 표기 '1천850.8원'을 '1,850.8원'으로 써도 같은 숫자로 인정
+    for a, b in re.findall(r"(\d+)천(\d{1,3}(?:\.\d+)?)(?![\d만억])", source):
+        whole, _, frac = b.partition(".")
+        known.add(str(int(a) * 1000 + int(whole)) + (f".{frac}" if frac else ""))
     return sorted(n for n in nums(text) if n not in known and len(n) > 1)
 
 def body_html(text: str, news: list) -> str:
