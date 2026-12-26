@@ -40,11 +40,15 @@ def _pexels(q: str) -> list:
     return [{"url": p["src"]["large"], "page": p["url"], "by": p["photographer"], "site": "Pexels", "lic": "", "lic_url": "", "check": p["src"]["medium"]} for p in r.json()["photos"]]
 
 def _openverse(q: str) -> list:
-    r = requests.get("https://api.openverse.org/v1/images/", params={"q": q, "license": "cc0,pdm,by", "source": "flickr,wikimedia", "category": "photograph",
-                     "aspect_ratio": "wide", "size": "medium,large", "mature": "false", "page_size": 12}, headers=UA, timeout=20)
+    r = requests.get("https://api.openverse.org/v1/images/", params={"q": q, "license": "cc0,pdm,by", "source": "wikimedia", "category": "photograph",
+                     "aspect_ratio": "wide", "mature": "false", "page_size": 12}, headers=UA, timeout=20)
     r.raise_for_status()
     names = {"cc0": "CC0", "pdm": "퍼블릭 도메인", "by": "CC BY " + "{v}"}
-    return [{"url": p["url"], "check": p.get("thumbnail") or p["url"], "page": p["foreign_landing_url"], "by": p.get("creator") or "작가 미상",
+    def web_size(p):
+        """위키미디어 원본은 너무 커서 가로 1280픽셀 판을 쓴다"""
+        m = re.fullmatch(r"https://upload\.wikimedia\.org/wikipedia/commons/(\w/\w\w)/([^/?]+\.(?:jpe?g|png))", p["url"], re.I)
+        return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{m[1]}/{m[2]}/1280px-{m[2]}" if m and (p.get("width") or 0) > 1280 else p["url"]
+    return [{"url": web_size(p), "check": p.get("thumbnail") or p["url"], "page": p["foreign_landing_url"], "by": p.get("creator") or "작가 미상",
              "site": (p.get("source") or "Openverse").capitalize(), "lic": names[p["license"]].format(v=p.get("license_version") or ""),
              "lic_url": p.get("license_url") or ""} for p in r.json()["results"] if p["license"] in names]
 
