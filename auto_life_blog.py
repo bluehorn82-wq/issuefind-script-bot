@@ -77,6 +77,24 @@ def pick(news: list, trends: list, titles: list) -> list:
             print(f"[주제 선택 해석 실패] {e}", flush=True)
     return []
 
+def compose(prompt: str, source: str, title: str):
+    raw = proofread(ask_gemini(prompt), source)
+    bad = unknown_numbers(raw, source)
+    if bad:
+        print(f"[숫자 확인] 자료에 없는 숫자 {bad} - 다시 작성", flush=True)
+        raw = proofread(ask_gemini(f"{prompt}\n\n    [주의] 직전 글에 자료에 없는 숫자({', '.join(bad)})가 있었습니다. 쓰지 마세요."), source)
+    kept = []
+    for line in raw.splitlines():
+        s = line.strip()
+        if s and unknown_numbers(s, source):
+            print(f"[숫자 확인] 삭제: {s}", flush=True)
+        elif s.upper().startswith("TITLE:"):
+            title = re.sub(r"[#*]", "", s.split(":", 1)[1]).strip() or title
+        else:
+            kept.append(line)
+    # 내용 없는 소제목 삭제
+    return title, re.sub(r"(?m)^\s*## [^\n]*\n(?=\s*(?:## |#[^#\s]|\Z))", "", "\n".join(kept))
+
 def main():
     now = datetime.now(KST)
     token, titles = None, []
@@ -115,24 +133,12 @@ def main():
     [자료]
     {source}
     """
-    raw = proofread(ask_gemini(prompt), source)
-    bad = unknown_numbers(raw, source)
-    if bad:
-        print(f"[숫자 확인] 자료에 없는 숫자 {bad} - 다시 작성", flush=True)
-        raw = proofread(ask_gemini(f"{prompt}\n\n    [주의] 직전 글에 자료에 없는 숫자({', '.join(bad)})가 있었습니다. 쓰지 마세요."), source)
-    title, kept = arts[0]["title"], []
-    for line in raw.splitlines():
-        s = line.strip()
-        if s and unknown_numbers(s, source):
-            print(f"[숫자 확인] 삭제: {s}", flush=True)
-            continue
-        if s.upper().startswith("TITLE:"):
-            title = re.sub(r"[#*]", "", s.split(":", 1)[1]).strip() or title
-        else:
-            kept.append(line)
-    text = "\n".join(kept)
-    text = re.sub(r"(?m)^\s*## [^\n]*\n(?=\s*(?:## |#[^#\s]|\Z))", "", text)   # 내용 없는 소제목 삭제
-    if len(text) < 300 or text.count("## ") < 2:
+    for attempt in range(3):
+        title, text = compose(prompt, source, arts[0]["title"])
+        if len(text) >= 300 and text.count("## ") >= 2:
+            break
+        print(f"[형식 확인] {attempt + 1}번째 글이 기준 미달 ({len(text)}자, 소제목 {text.count('## ')}개)\n{text[:300]}", flush=True)
+    else:
         raise RuntimeError("글이 제대로 만들어지지 않았습니다.")
     links = "".join(f"<li><a href='{html.escape(a['url'], quote=True)}' target='_blank' rel='noopener noreferrer'>{html.escape(a['title'])} (연합뉴스)</a></li>" for a in arts)
     content = body_html(text, []) + f"<p style='font-size:14px; margin-top:28px;'><b>참고한 기사</b></p><ul style='font-size:14px;'>{links}</ul>"
