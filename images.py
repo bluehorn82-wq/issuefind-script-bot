@@ -40,7 +40,7 @@ def _pexels(q: str) -> list:
     return [{"url": p["src"]["large"], "page": p["url"], "by": p["photographer"], "site": "Pexels", "lic": "", "lic_url": "", "check": p["src"]["medium"]} for p in r.json()["photos"]]
 
 def _openverse(q: str) -> list:
-    r = requests.get("https://api.openverse.org/v1/images/", params={"q": q, "license": "cc0,pdm,by", "category": "photograph",
+    r = requests.get("https://api.openverse.org/v1/images/", params={"q": q, "license": "cc0,pdm,by", "source": "flickr,wikimedia", "category": "photograph",
                      "aspect_ratio": "wide", "size": "medium,large", "mature": "false", "page_size": 12}, headers=UA, timeout=20)
     r.raise_for_status()
     names = {"cc0": "CC0", "pdm": "퍼블릭 도메인", "by": "CC BY " + "{v}"}
