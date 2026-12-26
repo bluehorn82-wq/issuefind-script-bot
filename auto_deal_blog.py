@@ -81,6 +81,7 @@ def fetch_real_hotdeals():
         r = requests.get(f"https://{c_host}/service/board/jirum", headers=HEADERS, timeout=10)
         r.encoding = "utf-8"
         soup = BeautifulSoup(r.text, "html.parser")
+        print(f"[클리앙] status={r.status_code}, 크기={len(r.text)}, 글 {len(soup.select('div.list_item.symph_row'))}건, 제목={soup.title.get_text(strip=True)[:60] if soup.title else ''}", flush=True)
         for item in soup.select("div.list_item.symph_row")[:25]:
             if item.select_one("span.icon_info"):
                 continue
@@ -93,8 +94,8 @@ def fetch_real_hotdeals():
                 deal_map[str(idx)] = {"title": t, "url": full_link}
                 deal_lines.append(f"[번호 {idx}] {t}")
                 idx += 1
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[클리앙 수집 실패] {e}", flush=True)
 
     # 2. 구글 뉴스 특가/역대가 XML 표준 파서로 정확한 링크 추출
     try:
@@ -102,6 +103,7 @@ def fetch_real_hotdeals():
         q = urllib.parse.quote("(역대가 OR 초특가 OR 타임세일) when:1d")
         r = requests.get(f"https://{g_host}/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko", headers=HEADERS, timeout=10)
         root = ET.fromstring(r.content)
+        print(f"[구글 뉴스] status={r.status_code}, {len(root.findall('./channel/item'))}건", flush=True)
         for item in root.findall("./channel/item")[:15]:
             t_el = item.find("title")
             l_el = item.find("link")
@@ -111,8 +113,8 @@ def fetch_real_hotdeals():
                 deal_map[str(idx)] = {"title": t, "url": url}
                 deal_lines.append(f"[번호 {idx}] {t}")
                 idx += 1
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[구글 뉴스 수집 실패] {e}", flush=True)
 
     return deal_map, deal_lines
 
