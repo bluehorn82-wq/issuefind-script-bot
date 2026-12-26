@@ -1,4 +1,4 @@
-"""글에 어울리는 무료 자료사진 1장. PEXELS_API_KEY가 있으면 Pexels, 없으면 Openverse에서 상업적으로 쓸 수 있는 사진(CC0, 퍼블릭 도메인, CC BY)만 출처를 적고 쓴다.
+"""글에 어울리는 무료 자료사진 1장. PEXELS_API_KEY가 있으면 Pexels, 없으면 위키미디어 공용에서 상업적으로 쓸 수 있는 사진(CC0, 퍼블릭 도메인, CC BY)만 출처를 적고 쓴다.
 실패하거나 알맞은 사진이 없으면 빈 문자열을 돌려줘 글은 사진 없이 발행된다."""
 import html, json, os, re
 import requests
@@ -39,18 +39,25 @@ def _pexels(q: str) -> list:
     r.raise_for_status()
     return [{"url": p["src"]["large"], "page": p["url"], "by": p["photographer"], "site": "Pexels", "lic": "", "lic_url": "", "check": p["src"]["medium"]} for p in r.json()["photos"]]
 
-def _openverse(q: str) -> list:
-    r = requests.get("https://api.openverse.org/v1/images/", params={"q": q, "license": "cc0,pdm,by", "source": "wikimedia", "category": "photograph",
-                     "aspect_ratio": "wide", "mature": "false", "page_size": 12}, headers=UA, timeout=20)
+def _commons(q: str) -> list:
+    """위키미디어 공용 공식 API. 출처만 밝히면 상업적으로 쓸 수 있는 사진만 남긴다."""
+    r = requests.get("https://commons.wikimedia.org/w/api.php", params={
+        "action": "query", "format": "json", "generator": "search", "gsrsearch": f"{q} filetype:bitmap filew:>1000", "gsrnamespace": 6, "gsrlimit": 25,
+        "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1280, "iiextmetadatafilter": "LicenseShortName|LicenseUrl|Artist"}, headers=UA, timeout=20)
     r.raise_for_status()
-    names = {"cc0": "CC0", "pdm": "퍼블릭 도메인", "by": "CC BY " + "{v}"}
-    def web_size(p):
-        """위키미디어 원본은 너무 커서 가로 1280픽셀 판을 쓴다"""
-        m = re.fullmatch(r"https://upload\.wikimedia\.org/wikipedia/commons/(\w/\w\w)/([^/?]+\.(?:jpe?g|png))", p["url"], re.I)
-        return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{m[1]}/{m[2]}/1280px-{m[2]}" if m and (p.get("width") or 0) > 1280 else p["url"]
-    return [{"url": web_size(p), "check": p.get("thumbnail") or p["url"], "page": p["foreign_landing_url"], "by": p.get("creator") or "작가 미상",
-             "site": (p.get("source") or "Openverse").capitalize(), "lic": names[p["license"]].format(v=p.get("license_version") or ""),
-             "lic_url": p.get("license_url") or ""} for p in r.json()["results"] if p["license"] in names]
+    out = []
+    for page in sorted(r.json().get("query", {}).get("pages", {}).values(), key=lambda x: x.get("index", 99)):
+        info = (page.get("imageinfo") or [{}])[0]
+        meta = {k: v.get("value", "") for k, v in (info.get("extmetadata") or {}).items()}
+        lic = re.sub(r"<[^>]+>", "", meta.get("LicenseShortName", "")).strip()
+        if info.get("mime") != "image/jpeg" or info.get("width", 0) < info.get("height", 1) * 1.2:
+            continue
+        if not re.fullmatch(r"(CC0|Public domain|CC BY \d\.\d( \w+)?)", lic, re.I):
+            continue
+        by = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", meta.get("Artist", "")))).strip()[:60]
+        out.append({"url": info.get("thumburl") or info["url"], "check": info.get("thumburl") or info["url"], "page": info["descriptionurl"],
+                    "by": by or "작가 미상", "site": "Wikimedia Commons", "lic": lic, "lic_url": meta.get("LicenseUrl", "")})
+    return out
 
 def _suitable(p: dict, title: str) -> str:
     """작은 사진을 내려받아 AI가 눈으로 확인. 문제가 없으면 빈 문자열, 있으면 이유를 돌려줌"""
@@ -74,12 +81,12 @@ def image_html(title: str, used: str = "") -> str:
         checked = 0
         for q in _queries(title):
             try:
-                found = _pexels(q) if PEXELS_KEY else _openverse(q)
+                found = _pexels(q) if PEXELS_KEY else _commons(q)
             except Exception as e:
                 print(f"[사진 검색 실패] {q}: {str(e)[:120]}", flush=True)
                 continue
             print(f"[사진 검색] {q}: {len(found)}장", flush=True)
-            for p in found[:5]:
+            for p in found[:6]:
                 if not p["url"].startswith("https://") or p["url"] in used or html.escape(p["url"], quote=True) in used:
                     continue
                 checked += 1

@@ -16,7 +16,7 @@
 - 핫딜 출처는 클리앙 알뜰구매. 2026-12-26 이전에는 선택자가 틀려 구글 뉴스 제목만 쓰이고 있었다.
 - 핫딜은 `history/deals.json`에 있는 최근 6회 상품을 제외한다. 사용자가 핫딜 전용 블로그를 새로 만들면 Secrets에 `DEAL_BLOG_ID`를 넣어 그 블로그에 발행한다. `BLOGGER_BLOG_ID`(지금 블로그)를 쓰지 않는다.
 - 경제 브리핑과 네이버 초안은 `unknown_numbers`로 자료에 없는 숫자를 걸러낸다.
-- 모든 블로그 글 맨 위에 `images.py`가 무료 자료사진 1장을 넣는다. Secrets에 `PEXELS_API_KEY`가 있으면 Pexels, 없으면 Openverse로 찾은 위키미디어 사진(CC0/퍼블릭 도메인/CC BY)만 출처와 함께 쓴다. Flickr는 깃허브 서버를 403으로 막는다. 뉴스 사진이나 인물 사진은 쓰지 않는다.
+- 모든 블로그 글 맨 위에 `images.py`가 무료 자료사진 1장을 넣는다. Secrets에 `PEXELS_API_KEY`가 있으면 Pexels, 없으면 위키미디어 공용 사진(CC0/퍼블릭 도메인/CC BY)만 출처와 함께 쓴다. 뉴스 사진이나 인물 사진은 쓰지 않는다.
 - 시험은 `economy_post.yml`, `life_post.yml`, `issue_noon_post.yml`, `naver_idea.yml`을 dry_run=true로 돌린다. `deal_post.yml`도 dry_run이 있다. `auto_post.yml`은 시험 모드가 없어 실행하면 실제로 발행된다.
 
 ## 진행 중 (2026-12-26)
