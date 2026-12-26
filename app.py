@@ -8,6 +8,9 @@ from google import genai
 
 st.set_page_config(page_title="유튜브 & 블로그 핫이슈 자동 생성기", page_icon="🎬", layout="wide")
 
+from auth import require_password
+require_password()
+
 API_KEY = str(st.secrets["GEMINI_API_KEY"]).strip() if "GEMINI_API_KEY" in st.secrets else ""
 BLOGGER_CLIENT_ID = str(st.secrets.get("BLOGGER_CLIENT_ID", "")).strip()
 BLOGGER_CLIENT_SECRET = str(st.secrets.get("BLOGGER_CLIENT_SECRET", "")).strip()
