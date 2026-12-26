@@ -1,10 +1,18 @@
-name: Auto Hotdeal Blogger
+name: Hotdeal Telegram
 
 on:
   schedule:
     # UTC 03:30 = 한국시간(KST) 매일 낮 12:30
     - cron: '30 3 * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '시험 실행 (보내지 않음)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
 
 jobs:
   publish-deals:
@@ -22,13 +30,25 @@ jobs:
         run: |
           pip install requests beautifulsoup4 google-genai
 
-      - name: Run hotdeal blog publisher
+      - name: Send hotdeals
         env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          # 핫딜 전용 블로그가 생기면 Secrets에 DEAL_BLOG_ID를 넣으면 그 블로그에 발행됨
+          DEAL_BLOG_ID: ${{ secrets.DEAL_BLOG_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
           BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
           BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
-          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python auto_deal_blog.py
+
+      - name: Save sent deals
+        run: |
+          [ -d history ] && git add history
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "보낸 핫딜 기록"
+          git pull --rebase origin main
+          git push

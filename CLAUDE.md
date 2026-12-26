@@ -8,19 +8,19 @@
 | 07:30, 18:30 | `auto_blog.py` | 핫이슈 글을 Blogger에 발행 |
 | 08:00 | `auto_naver_idea.py` | 네이버 블로그 글감 4개와 초안 1개를 텔레그램으로 전송 (발행 안 함) |
 | 09:37 예약, 10시쯤 발행 | `auto_life_blog.py` | 날씨, 생활비, 지원금 등 생활밀착 글을 Blogger에 발행 (사용자 요청) |
-| 12:30 | `auto_deal_blog.py` | 핫딜 글을 Blogger에 발행. 하루 한 번만 (사용자 요청) |
+| 12:30 | `auto_deal_blog.py` | 핫딜 최대 5개를 텔레그램으로만 전송. 하루 한 번만. 지금 블로그에는 올리지 않는다 (사용자 요청) |
 | 21:00 | `auto_economy_blog.py` | 국내 경제 브리핑을 Blogger에 발행 |
 
 - `app.py`: Streamlit 앱. 블로그 발행 버튼이 있어 `auth.py`가 Secrets의 `APP_PASSWORD`로 잠근다.
-- 핫딜 글은 최근 핫딜 글 6개에 나온 상품을 제외하고, 새 상품이 3개 미만이면 건너뛴다.
+- 핫딜은 `history/deals.json`에 있는 최근 6회 상품을 제외한다. 사용자가 핫딜 전용 블로그를 새로 만들면 Secrets에 `DEAL_BLOG_ID`를 넣어 그 블로그에 발행한다. `BLOGGER_BLOG_ID`(지금 블로그)를 쓰지 않는다.
 - 경제 브리핑과 네이버 초안은 `unknown_numbers`로 자료에 없는 숫자를 걸러낸다.
-- 시험은 `economy_post.yml`, `life_post.yml`, `naver_idea.yml`을 dry_run=true로 돌린다. `deal_post.yml`과 `auto_post.yml`은 시험 모드가 없어 실행하면 실제로 발행된다.
+- 시험은 `economy_post.yml`, `life_post.yml`, `naver_idea.yml`을 dry_run=true로 돌린다. `deal_post.yml`도 dry_run이 있다. `auto_post.yml`은 시험 모드가 없어 실행하면 실제로 발행된다.
 
 ## 진행 중 (2026-12-26)
-- 알리익스프레스: 어필리에이트 API 승인 대기. 승인되면 Secrets에 ALI_APP_KEY, ALI_APP_SECRET, ALI_TRACKING_ID를 넣고 핫딜 글에 연결.
+- 알리익스프레스: 어필리에이트 API 승인 대기. 승인되면 Secrets에 ALI_APP_KEY, ALI_APP_SECRET, ALI_TRACKING_ID를 넣고 핫딜(텔레그램 또는 새 핫딜 블로그)에 연결.
 - 쿠팡 파트너스: 가입만 됨, 최종 승인 전. 그 전에는 사용자가 만든 링크를 번갈아 넣는 방식 가능. 가격은 적지 않는다.
 - 제휴 링크가 들어간 글은 맨 앞에 수수료를 받는다는 문구를 넣는다.
-- 스레드: 계정 있음. 메타 개발자 앱 생성과 THREADS_TOKEN 등록 전. 하루 1~2개(핫딜, 경제 브리핑)만 올릴 계획. 토큰은 60일마다 만료.
+- 스레드: 계정 있음. 메타 개발자 앱 생성과 THREADS_TOKEN 등록 전. 하루 1~2개만 올릴 계획. 토큰은 60일마다 만료.
 - 인스타와 X는 나중에. X API는 링크 있는 글이 1개당 0.2달러.
 - 제안만 한 것: 핫이슈 글 구성 다양화와 사실 확인 강화 (아직 승인 없음).
 
