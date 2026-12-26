@@ -1,4 +1,4 @@
-"""글에 어울리는 무료 자료사진 1장. PEXELS_API_KEY가 있으면 Pexels, 없으면 Openverse의 저작권 없는 사진(CC0, 퍼블릭 도메인)만 쓴다.
+"""글에 어울리는 무료 자료사진 1장. PEXELS_API_KEY가 있으면 Pexels, 없으면 Openverse에서 상업적으로 쓸 수 있는 사진(CC0, 퍼블릭 도메인, CC BY)만 출처를 적고 쓴다.
 실패하거나 알맞은 사진이 없으면 빈 문자열을 돌려줘 글은 사진 없이 발행된다."""
 import html, json, os, re
 import requests
@@ -37,25 +37,32 @@ def _pexels(q: str) -> list:
     r = requests.get("https://api.pexels.com/v1/search", params={"query": q, "per_page": 8, "orientation": "landscape"},
                      headers={"Authorization": PEXELS_KEY}, timeout=15)
     r.raise_for_status()
-    return [{"url": p["src"]["large"], "page": p["url"], "by": p["photographer"], "site": "Pexels", "lic": ""} for p in r.json()["photos"]]
+    return [{"url": p["src"]["large"], "page": p["url"], "by": p["photographer"], "site": "Pexels", "lic": "", "lic_url": "", "check": p["src"]["medium"]} for p in r.json()["photos"]]
 
 def _openverse(q: str) -> list:
-    r = requests.get("https://api.openverse.org/v1/images/", params={"q": q, "license": "cc0,pdm", "category": "photograph",
+    r = requests.get("https://api.openverse.org/v1/images/", params={"q": q, "license": "cc0,pdm,by", "category": "photograph",
                      "aspect_ratio": "wide", "size": "medium,large", "mature": "false", "page_size": 12}, headers=UA, timeout=20)
     r.raise_for_status()
-    return [{"url": p["url"], "page": p["foreign_landing_url"], "by": p.get("creator") or "작가 미상", "site": (p.get("source") or "Openverse").capitalize(),
-             "lic": {"cc0": "CC0", "pdm": "퍼블릭 도메인"}.get(p["license"], "")} for p in r.json()["results"] if p["license"] in ("cc0", "pdm")]
+    names = {"cc0": "CC0", "pdm": "퍼블릭 도메인", "by": "CC BY " + "{v}"}
+    return [{"url": p["url"], "check": p.get("thumbnail") or p["url"], "page": p["foreign_landing_url"], "by": p.get("creator") or "작가 미상",
+             "site": (p.get("source") or "Openverse").capitalize(), "lic": names[p["license"]].format(v=p.get("license_version") or ""),
+             "lic_url": p.get("license_url") or ""} for p in r.json()["results"] if p["license"] in names]
 
-def _suitable(url: str, title: str) -> bool:
-    """실제 사진을 내려받아 AI가 눈으로 확인"""
-    r = requests.get(url, headers=UA, timeout=20)
+def _suitable(p: dict, title: str) -> str:
+    """작은 사진을 내려받아 AI가 눈으로 확인. 문제가 없으면 빈 문자열, 있으면 이유를 돌려줌"""
+    r = requests.get(p["check"], headers=UA, timeout=20)
     kind = r.headers.get("content-type", "").split(";")[0]
-    if r.status_code != 200 or kind not in ("image/jpeg", "image/png", "image/webp") or not 15_000 < len(r.content) < 4_000_000:
-        return False
+    if r.status_code != 200 or kind not in ("image/jpeg", "image/png", "image/webp") or len(r.content) > 5_000_000:
+        return f"미리보기 {r.status_code} {kind} {len(r.content)}바이트"
+    full = requests.get(p["url"], headers=UA, timeout=20, stream=True)   # 글에 실제로 걸 주소가 열리는지
+    size, ok = int(full.headers.get("content-length") or 0), full.status_code == 200 and full.headers.get("content-type", "").startswith("image/")
+    full.close()
+    if not ok or size > 6_000_000:
+        return f"원본 {full.status_code} {size}바이트"
     ans = _ask([types.Part.from_bytes(data=r.content, mime_type=kind),
-                f"이 사진을 '{title}' 글의 자료사진으로 써도 될지 YES 또는 NO로만 답하세요. 아래 중 하나라도 해당하면 NO: 주제와 관련이 없음, 얼굴을 알아볼 수 있는 사람, "
-                "회사 로고나 상표가 눈에 띔, 큰 글자나 워터마크, 흐리거나 오래된 저화질, 불쾌한 장면, 다른 나라 간판이나 문자가 두드러짐"])
-    return ans.upper().startswith("YES")
+                f"블로그 글 '{title}'의 분위기용 자료사진 후보입니다. 글의 내용을 직접 보여줄 필요는 없고 소재만 통하면 됩니다. 쓸 수 있으면 YES, 아니면 NO와 이유를 짧게 쓰세요. "
+                "NO인 경우: 소재가 전혀 다름, 얼굴이 크고 뚜렷한 사람, 특정 회사 로고나 선수·팀 이름이 크게 보임, 워터마크, 심하게 흐림, 불쾌한 장면"])
+    return "" if ans.upper().startswith("YES") else (ans[:80] or "AI 응답 없음")
 
 def image_html(title: str, used: str = "") -> str:
     """used: 최근 글 본문. 이미 쓴 사진은 피한다."""
@@ -73,15 +80,18 @@ def image_html(title: str, used: str = "") -> str:
                     continue
                 checked += 1
                 try:
-                    good = _suitable(p["url"], title)
+                    problem = _suitable(p, title)
                 except Exception as e:
                     print(f"[사진 확인 실패] {str(e)[:100]}", flush=True)
                     continue
-                if good:
+                if problem:
+                    print(f"[사진 제외] {problem}", flush=True)
+                else:
                     e = lambda t: html.escape(str(t), quote=True)
+                    license_txt = "" if not p["lic"] else f" · <a href='{e(p['lic_url'])}' target='_blank' rel='noopener noreferrer'>{e(p['lic'])}</a>" if p["lic_url"].startswith("https://") else f" · {e(p['lic'])}"
                     print(f"[사진 선택] {p['page']}", flush=True)
                     return (f"<div style='margin:0 0 20px 0; text-align:center;'><img src='{e(p['url'])}' alt='{e(title)} 자료사진' style='max-width:100%; height:auto; border-radius:8px;'/>"
-                            f"<p style='font-size:12px; color:#888; margin-top:6px;'>자료사진 · {e(p['by'])} / <a href='{e(p['page'])}' target='_blank' rel='noopener noreferrer'>{e(p['site'])}</a>{' · ' + p['lic'] if p['lic'] else ''}</p></div>")
+                            f"<p style='font-size:12px; color:#888; margin-top:6px;'>자료사진 · {e(p['by'])} / <a href='{e(p['page'])}' target='_blank' rel='noopener noreferrer'>{e(p['site'])}</a>{license_txt}</p></div>")
                 if checked >= 10:
                     return ""
     except Exception as e:
