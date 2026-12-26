@@ -84,7 +84,7 @@ def main():
         token = get_access_token()
         posts = recent_posts(token)
         titles = [p.get("title", "") for p in posts]
-        if any("life-post" in p.get("labels", []) and p.get("published", "")[:10] == f"{now:%Y-%m-%d}" for p in posts):
+        if any("life-post" in p.get("labels", []) and datetime.fromisoformat(p["published"]).astimezone(KST).date() == now.date() for p in posts):
             print("오늘 생활정보 글이 이미 있어 건너뜁니다.", flush=True)
             return
     arts = pick(src.fetch_news(now), src.fetch_trends(), titles)
@@ -102,7 +102,7 @@ def main():
     [형식]
     1. 첫 줄: 'TITLE: 제목'. 검색할 만한 말을 앞에 넣고 35자 안으로. 과장하지 마세요.
     2. 도입 2문장: 가장 중요한 결론부터.
-    3. '## 소제목' 3~4개. 무엇이, 언제, 누구에게 해당하는지와 지금 할 일을 순서대로. 목록은 '- '로.
+    3. '## 소제목' 2~4개. 내용을 바로 알 수 있는 자연스러운 말로 쓰고 번호나 '무엇이', '언제' 같은 틀은 쓰지 마세요. 설명은 문장으로, 비교할 숫자만 '- ' 목록으로 쓰세요. 독자가 할 일은 자료에 있을 때만 쓰세요.
     4. 맨 마지막 줄: 관련 해시태그 8개를 한 줄로.
 
     [규칙]
@@ -131,6 +131,7 @@ def main():
         else:
             kept.append(line)
     text = "\n".join(kept)
+    text = re.sub(r"(?m)^\s*## [^\n]*\n(?=\s*(?:## |#[^#\s]|\Z))", "", text)   # 내용 없는 소제목 삭제
     if len(text) < 300 or text.count("## ") < 2:
         raise RuntimeError("글이 제대로 만들어지지 않았습니다.")
     links = "".join(f"<li><a href='{html.escape(a['url'], quote=True)}' target='_blank' rel='noopener noreferrer'>{html.escape(a['title'])} (연합뉴스)</a></li>" for a in arts)
