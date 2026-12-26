@@ -15,7 +15,7 @@ FEEDS = {
     "경제": [YNA.format("economy"), YNA.format("market")],
     "IT": [YNA.format("industry")],
     "연예": [YNA.format("entertainment")],
-    "생활정보": ["https://www.korea.kr/rss/policy.xml", YNA.format("health")],
+    "생활정보": [YNA.format("health"), YNA.format("society"), YNA.format("culture")],
 }
 PER_FEED = 20
 
@@ -44,7 +44,7 @@ def fetch_news(now: datetime) -> list:
                         break
             except Exception as e:
                 print(f"[수집 실패] {cat} {url}: {e}", flush=True)
-            print(f"[수집] {cat} {url.split('/')[2]} {n}건", flush=True)
+            print(f"[수집] {cat} {url.split('/')[-1]} {n}건", flush=True)
     return news
 
 def fetch_trends() -> list:
@@ -131,7 +131,8 @@ def write_draft(pick: dict, body: str, now: datetime) -> str:
     - 소제목 3개는 '■ '로 시작.
     - 전체 700~1,200자. 자료가 적으면 억지로 늘리지 말고 짧게 쓰세요.
     - 검색어는 자연스럽게 3~4번만.
-    - 어울리는 곳 2군데에 [사진 넣기], 마지막 문단 앞에 [내 생각이나 경험 한두 줄]을 넣으세요.
+    - 어울리는 곳 2군데에 [사진 넣기]라고 적으세요.
+    - 글쓴이의 생각, 느낌, 다짐은 쓰지 마세요. 글쓴이가 직접 넣습니다.
     - 맨 마지막 줄에 해시태그 10개.
 
     [규칙]
@@ -148,7 +149,9 @@ def write_draft(pick: dict, body: str, now: datetime) -> str:
         print(f"[숫자 확인] 자료에 없는 숫자 {bad} - 다시 작성", flush=True)
         text = ask_gemini(f"{prompt}\n\n    [주의] 직전 글에 자료에 없는 숫자({', '.join(bad)})가 있었습니다. 쓰지 마세요.")
     kept = [l for l in text.splitlines() if l.strip().startswith("#") or not unknown_numbers(l, source)]
-    return "\n".join(l.replace("**", "") for l in kept).strip()
+    tags = [l for l in kept if l.strip().startswith("#")]
+    body_lines = [l.replace("**", "") for l in kept if not l.strip().startswith("#")]
+    return "\n".join(body_lines).strip() + "\n\n[내 생각이나 경험 한두 줄]\n\n" + " ".join(t.strip() for t in tags)
 
 def send(text: str):
     if DRY_RUN:
