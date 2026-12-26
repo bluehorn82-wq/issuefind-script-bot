@@ -181,6 +181,8 @@ def main():
         body = "\n".join(lines[1:]).strip()
 
     html_body, labels = clean_and_format_post(body)
+    from images import image_html
+    html_body = image_html(title) + html_body
     api_host = "www" + ".googleapis.com"
     post_url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts/"
     body_payload = {"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": html_body, "labels": labels}

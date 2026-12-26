@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import requests
 from bs4 import BeautifulSoup
+from images import image_html
 from auto_blog import BLOG_ID, HEADERS, ask_gemini, build_labels, get_access_token, send_telegram
 
 KST = timezone(timedelta(hours=9))
@@ -206,7 +207,8 @@ def main():
     if text.count("## ") < 3:
         raise RuntimeError("글이 제대로 만들어지지 않았습니다.")
 
-    content = ""
+    photo = image_html(title.split("]", 1)[-1].strip())
+    content = photo
     if market:
         content += f"<h2 style='font-size:21px; color:#111; border-left:4px solid #1d4ed8; padding-left:10px;'>{MARKER}</h2>{market_html(market)}<p style='font-size:13px; color:#666;'>전 거래일 대비이며, 항목마다 적힌 날짜 기준입니다. 환율은 조회 시점의 시장 시세로 은행 고시 환율과 다를 수 있습니다.</p>"
     content += body_html(text, news)
@@ -214,7 +216,7 @@ def main():
     labels = build_labels(["경제브리핑"] + re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", text))
 
     if DRY_RUN:
-        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n라벨: {labels}\n{BeautifulSoup(content, 'html.parser').get_text(chr(10))}", flush=True)
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n라벨: {labels}\n사진: {photo or '없음'}\n{BeautifulSoup(content, 'html.parser').get_text(chr(10))}", flush=True)
         return
 
     payload = {"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": content, "labels": labels}
