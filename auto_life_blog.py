@@ -7,6 +7,8 @@ from auto_economy_blog import API, DRY_RUN, KST, body_html, unknown_numbers
 import auto_naver_idea as src
 
 LABEL = "생활정보"
+# 이미 벌어진 일, 휴일 풍경, 사건 기사는 생활에 쓸모가 적어 제목으로 거른다
+SKIP = re.compile(r"발길|한산|북적|꽁꽁|나들이객|풍경|인산인해|사고|숨져|숨진|사망|경찰|검찰|혐의|구속|화재|피해 속출|포토|부고|\[인사\]|주요 ?뉴스|주요 ?일정")
 src.FEEDS = {LABEL: [src.YNA.format(x) for x in ("society", "economy", "health", "culture", "local")]}
 
 def recent_posts(token: str) -> list:
@@ -105,7 +107,9 @@ def main():
         if any("life-post" in p.get("labels", []) and datetime.fromisoformat(p["published"]).astimezone(KST).date() == now.date() for p in posts):
             print("오늘 생활정보 글이 이미 있어 건너뜁니다.", flush=True)
             return
-    arts = pick(src.fetch_news(now), src.fetch_trends(), titles)
+    news = [n for n in src.fetch_news(now) if not SKIP.search(n["title"])]
+    print(f"[후보] {len(news)}건", flush=True)
+    arts = pick(news, src.fetch_trends(), titles)
     bodies = [(a, src.fetch_article(a["url"])) for a in arts]
     bodies = [(a, b) for a, b in bodies if b]
     if not bodies:
