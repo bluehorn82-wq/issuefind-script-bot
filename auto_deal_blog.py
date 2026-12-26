@@ -40,13 +40,20 @@ def send_telegram(msg: str):
         pass
 
 def ask_gemini(prompt: str) -> str:
+    """AI 서버가 붐비면 기다렸다가 다시 시도 (최대 4번, 총 약 6분)"""
     client = genai.Client(api_key=API_KEY)
     last_err = None
-    for m in MODELS:
-        try:
-            return client.models.generate_content(model=m, contents=prompt).text.strip()
-        except Exception as e:
-            last_err = e
+    for wait in (0, 30, 90, 240):
+        time.sleep(wait)
+        for m in MODELS:
+            try:
+                text = (client.models.generate_content(model=m, contents=prompt).text or "").strip()
+                if text:
+                    return text
+                last_err = RuntimeError(f"{m}: 빈 응답")
+            except Exception as e:
+                last_err = e
+            print(f"[AI 호출 실패] {m}: {str(last_err)[:150]}", flush=True)
     raise last_err
 
 def get_access_token() -> str:
