@@ -36,7 +36,8 @@ def from_yahoo(name: str) -> dict:
     days = {}
     zone = timezone(timedelta(seconds=res["meta"].get("gmtoffset", 32400)))
     for t, c in rows:
-        days[datetime.fromtimestamp(t, zone).date()] = c
+        d = datetime.fromtimestamp(t, zone).date()
+        days[d - timedelta(days=max(0, d.weekday() - 4))] = c  # 주말 시세는 금요일 마감으로 표시
     (_, prev), (day, price) = sorted(days.items())[-2:]
     k = 100 if "100엔" in name else 1
     return {"price": price * k, "diff": (price - prev) * k, "pct": (price / prev - 1) * 100, "date": day}
@@ -107,10 +108,9 @@ def body_html(text: str, news: list) -> str:
         s = line.strip()
         if not s or (s.startswith("#") and not s.startswith("##")):
             continue
-        m = re.fullmatch(r"\[NEWS_ID:\s*(\d+)\]", s)
-        if m:
-            i = int(m.group(1)) - 1
-            if 0 <= i < len(news):
+        if s.startswith("[NEWS_ID"):
+            ids = [int(n) - 1 for n in re.findall(r"\d+", s)]
+            for i in [i for i in ids if 0 <= i < len(news)][:2]:
                 out.append(f"<p style='font-size:14px; margin-bottom:20px;'><a href='{html.escape(news[i]['url'], quote=True)}' target='_blank' rel='noopener noreferrer'>연합뉴스 기사 보기</a></p>")
             continue
         s = html.escape(s.replace("**", ""))
@@ -166,7 +166,7 @@ def main():
 
     traded = any(m["date"] == now.date() for m in market if m["name"].startswith("코스"))
     stock_note = "오늘 국내 증시가 열렸습니다." if traded else "오늘 시세가 없습니다(휴장일이거나 조회 실패). 지수를 '오늘' 움직인 것처럼 쓰지 말고, 쓰려면 표의 날짜를 밝히세요."
-    market_txt = "\n".join(f"- {m['name']} ({day_txt(m['date'])}): {fmt(m['price'])}, 전일 대비 {fmt(m['diff'])} ({m['pct']:+.2f}%)" for m in market) or "- 없음"
+    market_txt = "\n".join(f"- {m['name']} ({day_txt(m['date'])}): {fmt(m['price'])}, 전 거래일 대비 {fmt(abs(m['diff']))} {'상승' if m['diff'] >= 0 else '하락'} ({abs(m['pct']):.2f}%)" for m in market) or "- 없음"
     news_txt = "\n".join(f"[뉴스 {i}] {n['title']}\n  {n['desc']}" for i, n in enumerate(news, 1))
     count = min(5, len(news))
 
@@ -181,7 +181,8 @@ def main():
     [출력 형식]
     1. 첫 줄: 'TITLE: 제목'. 오늘 가장 중요한 소식 1~2개를 넣어 35자 안으로. 날짜는 쓰지 마세요.
     2. '## 오늘의 한 줄 요약' 아래 '- ' 항목 3개
-    3. 소식마다 '## 소제목', 2~3문장 설명(무슨 일인지, 왜 중요한지), 다음 줄에 [NEWS_ID: 번호]
+    3. 소식마다 '## 소제목', 2~3문장 설명(무슨 일인지, 왜 중요한지), 다음 줄에 [NEWS_ID: 번호] (예: [NEWS_ID: 3])
+       시세 표는 글 위에 따로 들어가니 지수와 환율 숫자만 나열하는 소식은 만들지 마세요.
     4. 맨 마지막 줄: 관련 해시태그 8개를 한 줄로
 
     [규칙]
