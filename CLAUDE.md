@@ -12,6 +12,7 @@
 | 21:00 | `auto_economy_blog.py` | 국내 경제 브리핑을 Blogger에 발행 |
 
 - `app.py`: Streamlit 앱. 블로그 발행 버튼이 있어 `auth.py`가 Secrets의 `APP_PASSWORD`로 잠근다.
+- 핫딜 출처는 클리앙 알뜰구매. 2026-12-26 이전에는 선택자가 틀려 구글 뉴스 제목만 쓰이고 있었다.
 - 핫딜은 `history/deals.json`에 있는 최근 6회 상품을 제외한다. 사용자가 핫딜 전용 블로그를 새로 만들면 Secrets에 `DEAL_BLOG_ID`를 넣어 그 블로그에 발행한다. `BLOGGER_BLOG_ID`(지금 블로그)를 쓰지 않는다.
 - 경제 브리핑과 네이버 초안은 `unknown_numbers`로 자료에 없는 숫자를 걸러낸다.
 - 시험은 `economy_post.yml`, `life_post.yml`, `naver_idea.yml`을 dry_run=true로 돌린다. `deal_post.yml`도 dry_run이 있다. `auto_post.yml`은 시험 모드가 없어 실행하면 실제로 발행된다.
