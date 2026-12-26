@@ -1,0 +1,36 @@
+name: Naver Blog Ideas
+
+on:
+  schedule:
+    # UTC 23:00 = 한국시간(KST) 매일 아침 08:00
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '시험 실행 (텔레그램으로 보내지 않음)'
+        type: boolean
+        default: true
+
+jobs:
+  send-ideas:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install requests beautifulsoup4 google-genai
+
+      - name: Send Naver blog ideas
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python auto_naver_idea.py
