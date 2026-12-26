@@ -229,5 +229,9 @@ def main():
         raise RuntimeError(f"Blogger API {res.status_code}: {res.text}")
 
 if __name__ == "__main__":
-    main()
-
+    try:
+        main()
+    except Exception as e:
+        if os.environ.get("DRY_RUN", "").lower() not in ("1", "true"):
+            send_telegram(f"⚠️ [핫이슈 글 발행 안 됨]\n{str(e)[:400]}")
+        raise
