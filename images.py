@@ -1,4 +1,4 @@
-"""글에 어울리는 무료 자료사진 1장. PEXELS_API_KEY가 있으면 Pexels, 없으면 위키미디어 공용에서 상업적으로 쓸 수 있는 사진(CC0, 퍼블릭 도메인, CC BY)만 출처를 적고 쓴다.
+"""글에 어울리는 무료 자료사진 1장. PEXELS_API_KEY가 있으면 Pexels, 없으면 위키미디어 공용에서 상업적으로 쓸 수 있는 사진(CC0, 퍼블릭 도메인, CC BY, CC BY-SA)만 출처를 적고 쓴다.
 실패하거나 알맞은 사진이 없으면 빈 문자열을 돌려줘 글은 사진 없이 발행된다."""
 import html, json, os, re
 import requests
@@ -52,7 +52,7 @@ def _commons(q: str) -> list:
         lic = re.sub(r"<[^>]+>", "", meta.get("LicenseShortName", "")).strip()
         if info.get("mime") != "image/jpeg" or info.get("width", 0) < info.get("height", 1) * 1.2:
             continue
-        if not re.fullmatch(r"(CC0|Public domain|CC BY \d\.\d( \w+)?)", lic, re.I):
+        if not re.fullmatch(r"(CC0|Public domain|CC BY(-SA)? \d\.\d( \w+)?)", lic, re.I):
             continue
         by = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", meta.get("Artist", "")))).strip()[:60]
         out.append({"url": info.get("thumburl") or info["url"], "check": info.get("thumburl") or info["url"], "page": info["descriptionurl"],
