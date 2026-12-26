@@ -29,9 +29,25 @@ with st.sidebar:
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
+def build_labels(raw_tags: list) -> list:
+    """해시태그 중복 제거 후 최대 10개, Blogger 라벨 합계 190 UTF-8 바이트 이하로 제한 (구분자 콤마 1바이트 포함)"""
+    labels = []
+    total_bytes = 0
+    for t in raw_tags:
+        if t in labels:
+            continue
+        if len(labels) >= 10:
+            break
+        size = len(t.encode("utf-8")) + 1
+        if total_bytes + size > 190:
+            continue
+        labels.append(t)
+        total_bytes += size
+    return labels
+
 def clean_and_format_post(content_text: str):
     raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
-    labels = list(dict.fromkeys(raw_tags))[:10]
+    labels = build_labels(raw_tags)
 
     lines_html = []
     for line in content_text.split("\n"):
@@ -93,12 +109,22 @@ def publish_to_blogger(title: str, content_text: str):
         }
 
         res = requests.post(post_url, headers=headers, json=payload, timeout=15)
+        if res.status_code not in (200, 201):
+            print(f"[Blogger posts.insert 실패] status_code={res.status_code}, labels={labels}, len(title)={len(clean_title)}, res.text={res.text}", flush=True)
+            if res.status_code == 400 and labels:
+                retry_payload = {**payload, "labels": []}
+                res = requests.post(post_url, headers=headers, json=retry_payload, timeout=15)
+                print(f"[Blogger posts.insert 라벨 제외 재시도] status_code={res.status_code}, labels=[], len(title)={len(clean_title)}, res.text={res.text}", flush=True)
+                if res.status_code in (200, 201):
+                    labels = []
         if res.status_code in (200, 201):
             live_url = res.json().get("url", "")
             tag_str = ", ".join(labels) if labels else "없음"
             return True, f"✅ 구글 블로거 게시 완료! (자동 등록된 태그: {tag_str})\n🔗 바로 보기: {live_url}"
         else:
-            return False, f"API 발행 오류 ({res.status_code}): {res.text}"
+            raise RuntimeError(f"Blogger API {res.status_code}: {res.text}")
+    except RuntimeError as e:
+        return False, f"API 발행 오류: {e}"
     except Exception as e:
         return False, f"연결 오류: {e}"
 def ask_gemini(api_key, prompt):

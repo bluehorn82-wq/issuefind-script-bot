@@ -92,13 +92,25 @@ def fetch_hot_trends():
             pass
     return trends
 
+def build_labels(raw_tags: list) -> list:
+    """해시태그 중복 제거 후 최대 10개, Blogger 라벨 합계 190 UTF-8 바이트 이하로 제한 (구분자 콤마 1바이트 포함)"""
+    labels = []
+    total_bytes = 0
+    for t in raw_tags:
+        if t in labels:
+            continue
+        if len(labels) >= 10:
+            break
+        size = len(t.encode("utf-8")) + 1
+        if total_bytes + size > 190:
+            continue
+        labels.append(t)
+        total_bytes += size
+    return labels
+
 def clean_and_format_post(content_text: str):
     raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
-    labels = []
-    for t in raw_tags:
-        if t not in labels:
-            labels.append(t)
-    labels = labels[:10]
+    labels = build_labels(raw_tags)
 
     lines_html = []
     for line in content_text.split("\n"):
@@ -166,12 +178,26 @@ def main():
     html_body, labels = clean_and_format_post(body)
     api_host = "www" + ".googleapis.com"
     post_url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts/"
+    body_payload = {"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": html_body, "labels": labels}
     res = requests.post(
         post_url,
         headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
-        json={"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": html_body, "labels": labels},
+        json=body_payload,
         timeout=15
     )
+    if res.status_code not in (200, 201):
+        print(f"[Blogger posts.insert 실패] status_code={res.status_code}, labels={labels}, len(title)={len(title)}, res.text={res.text}", flush=True)
+        if res.status_code == 400 and labels:
+            retry_payload = {**body_payload, "labels": []}
+            res = requests.post(
+                post_url,
+                headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+                json=retry_payload,
+                timeout=15
+            )
+            print(f"[Blogger posts.insert 라벨 제외 재시도] status_code={res.status_code}, labels=[], len(title)={len(title)}, res.text={res.text}", flush=True)
+            if res.status_code in (200, 201):
+                labels = []
     if res.status_code in (200, 201):
         live_url = res.json().get("url", "")
         top_preview = ", ".join([x.replace("[실시간급상승] ", "").replace("[주요뉴스] ", "")[:12] for x in hot_list[:5]])
@@ -179,13 +205,13 @@ def main():
             f"✍️ [{time_label} 무인 블로그 자동 발행 완료]\n"
             f"• 선별 키워드: {best_kw}\n"
             f"• 제목: {title}\n"
-            f"• 자동 태그: {', '.join(labels)}\n"
+            f"• 자동 태그: {', '.join(labels) if labels else '없음'}\n"
             f"• 수집 트렌드 후보: {top_preview}\n"
             f"🔗 {live_url}"
         )
     else:
-        send_telegram(f"⚠️ [블로거 자동 발행 실패]\n{res.text}")
-        raise RuntimeError(res.text)
+        send_telegram(f"⚠️ [블로거 자동 발행 실패] (status {res.status_code})\n{res.text}")
+        raise RuntimeError(f"Blogger API {res.status_code}: {res.text}")
 
 if __name__ == "__main__":
     main()
