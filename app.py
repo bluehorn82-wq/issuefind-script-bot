@@ -6,6 +6,7 @@ import re
 import time
 from google import genai
 import chat_signals
+import naver_trend
 
 st.set_page_config(page_title="유튜브 & 블로그 핫이슈 자동 생성기", page_icon="🎬", layout="wide")
 
@@ -42,6 +43,35 @@ def render_chat_signals(data):
         for k in chat_signals.ordered_keywords(keywords):
             cat = chat_signals.CATEGORY.get(k.get("category"), k.get("category") or "기타")
             st.markdown(f"**{k.get('keyword', '')}** · {cat} · {k.get('mentions', 0)}회  \n{k.get('summary_1line', '')}")
+
+TREND_ANCHOR = "네이버"  # 데이터랩 요청을 여러 번 나눠 보낼 때 기준(100)을 맞추는 공용 키워드
+
+@st.cache_data(ttl=900, show_spinner=False)
+def load_search_trend(keywords_tuple, days=90):
+    """데이터랩 검색어 추이 조회. 실패해도 빈 dict. 결과는 실행 중 메모리에만 잠깐 캐시한다."""
+    keywords = [k for k in keywords_tuple if k]
+    if not keywords:
+        return {}
+    # 5개를 넘으면 여러 요청으로 나뉘어 비교 기준이 달라지므로 공용 기준 키워드를 함께 넣는다
+    anchor = TREND_ANCHOR if len(keywords) > naver_trend.MAX_GROUPS_PER_REQUEST else None
+    return naver_trend.fetch_search_trend(keywords, days=days, anchor=anchor)
+
+def expand_related_keywords(api_key, keyword):
+    """Gemini로 현재 키워드의 파생·세부 후보 10~12개를 만든다."""
+    prompt = f"""
+    '{keyword}'를 네이버 블로그 글감으로 쓸 때 함께 검색할 만한 연관·세부 키워드 후보 10~12개를 만드세요.
+    - '{keyword}' 자체와 띄어쓰기만 다른 말은 빼세요.
+    - 사람들이 실제로 검색할 만한 2~12글자의 짧은 말로 쓰세요. (시기, 대상, 방법, 제품, 지역, 비교 대상 등)
+    - 설명, 번호, 따옴표 없이 쉼표(,)로만 구분해 한 줄로 출력하세요.
+    """
+    raw = ask_gemini(api_key, prompt).strip()
+    base = " ".join(keyword.split()).lower()
+    out = []
+    for kw in naver_trend.parse_manual_keywords(raw):
+        if kw.lower() == base or not (1 <= len(kw) <= 20) or kw in out:
+            continue
+        out.append(kw)
+    return out[:12]
 
 API_KEY = str(st.secrets["GEMINI_API_KEY"]).strip() if "GEMINI_API_KEY" in st.secrets else ""
 BLOGGER_CLIENT_ID = str(st.secrets.get("BLOGGER_CLIENT_ID", "")).strip()
@@ -174,7 +204,16 @@ def ask_gemini(api_key, prompt):
             continue
     raise last_err
 
-def rewrite_for_naver(api_key, keyword, articles):
+def rewrite_for_naver(api_key, keyword, articles, advisor_keywords=None, trend_block=""):
+    extra_blocks = ""
+    if trend_block:
+        extra_blocks += "\n\n    " + trend_block.replace("\n", "\n    ")
+    if advisor_keywords:
+        extra_blocks += (
+            "\n\n    [크리에이터 어드바이저 참고 트렌드 키워드]\n    "
+            + ", ".join(str(k) for k in advisor_keywords[:15])
+            + f"\n    이 중 '{keyword}' 글에 자연스럽게 어울리는 것이 있으면 소재로 참고하되, 주제를 벗어나게 억지로 넣지 마세요."
+        )
     prompt = f"""
     당신은 일 방문자 3만 명의 친근하고 소통을 잘하는 네이버 파워블로거입니다.
     아래 '{keyword}' 관련 뉴스 자료를 바탕으로 **네이버 블로그 검색 상위 노출(C-Rank/DIA)에 최적화된 글**을 새롭게 작성하세요.
@@ -189,7 +228,7 @@ def rewrite_for_naver(api_key, keyword, articles):
        - 맨 마지막 줄: #키워드 형태의 네이버 태그 10개 한 줄 정리
 
     [참고 뉴스 자료]
-    {articles}
+    {articles}{extra_blocks}
     """
     raw = ask_gemini(api_key, prompt).strip()
     cleaned = raw.replace("**", "").replace("##", "").replace("###", "")
@@ -368,7 +407,8 @@ st.title("🎬 유튜브 & 블로그 핫이슈·쇼핑 커넥트 생성기")
 
 defaults = {
     "trends": [], "breaking": [], "top10_keywords": [], "selected_kw": "",
-    "current_cat": "🔥 종합 (전체 핫이슈)", "generated": None, "naver_post": None, "shop_review": None
+    "current_cat": "🔥 종합 (전체 핫이슈)", "generated": None, "naver_post": None, "shop_review": None,
+    "creator_advisor_keywords": [], "related_candidates": None
 }
 for key, default in defaults.items():
     if key not in st.session_state:
@@ -377,6 +417,51 @@ for key, default in defaults.items():
 main_tab1, main_tab2 = st.tabs(["📰 핫이슈 콘텐츠 & 구글·네이버 자동발행", "🛍️ 네이버 쇼핑 커넥트 수익 리뷰 생성기"])
 
 with main_tab1:
+    with st.expander("📊 네이버 데이터랩 · 크리에이터 어드바이저", expanded=False):
+        if naver_trend.is_configured():
+            st.success("✅ 네이버 데이터랩 연결됨 (NAVER API HUB 검색어 트렌드)")
+        else:
+            st.warning("NCP 키 미설정 — Secrets에 NAVER_HUB_API_KEY_ID / NAVER_HUB_API_KEY 추가 시 활성화")
+        st.caption("크리에이터 어드바이저 트렌드 탭의 키워드를 붙여넣거나 CSV/TXT/JSON 파일로 올린 뒤 저장을 누르면, 키워드 선택과 네이버 리라이팅에 참고해요.")
+        advisor_text = st.text_area(
+            "크리에이터 어드바이저 트렌드 키워드 붙여넣기:",
+            height=90,
+            placeholder="예: 환율, 김장, 연말정산 (쉼표나 줄바꿈으로 구분)",
+            key="creator_advisor_text_input",
+        )
+        advisor_file = st.file_uploader(
+            "또는 파일 올리기 (CSV / TXT / JSON)",
+            type=["csv", "txt", "json"],
+            key="creator_advisor_file",
+        )
+        adv_col1, adv_col2 = st.columns(2)
+        if adv_col1.button("📥 입력·파일 키워드 저장", use_container_width=True):
+            new_keywords = naver_trend.parse_manual_keywords(advisor_text)
+            if advisor_file is not None:
+                try:
+                    uploaded_keywords = naver_trend.parse_uploaded_keywords(advisor_file.getvalue(), advisor_file.name)
+                except Exception:
+                    uploaded_keywords = []
+                seen = {k.lower() for k in new_keywords}
+                for k in uploaded_keywords:
+                    if k.lower() not in seen:
+                        seen.add(k.lower())
+                        new_keywords.append(k)
+            if new_keywords:
+                st.session_state["creator_advisor_keywords"] = new_keywords[:100]
+                st.success(f"크리에이터 어드바이저 키워드 {len(st.session_state['creator_advisor_keywords'])}개를 저장했어요.")
+            else:
+                st.warning("키워드를 찾지 못했어요. 쉼표나 줄바꿈으로 구분해 넣거나 CSV/TXT/JSON 파일을 올려 주세요.")
+        if adv_col2.button("🗑 저장한 키워드 비우기", use_container_width=True):
+            st.session_state["creator_advisor_keywords"] = []
+        advisor_keywords = st.session_state.get("creator_advisor_keywords") or []
+        if advisor_keywords:
+            st.markdown(f"**저장된 트렌드 키워드 {len(advisor_keywords)}개** · 누르면 2단계 키워드 입력칸에 들어가요")
+            chip_cols = st.columns(5)
+            for idx, kw in enumerate(advisor_keywords[:30]):
+                with chip_cols[idx % 5]:
+                    if st.button(kw, key=f"advisor_kw_{idx}", use_container_width=True):
+                        st.session_state.selected_kw = kw
     st.subheader("💬 오늘의 단톡방 키워드")
     render_chat_signals(load_chat_signals())
     st.divider()
@@ -403,6 +488,27 @@ with main_tab1:
             with cols[idx % 5]:
                 if st.button(f"#{idx+1} {kw}", key=f"kw_{idx}", use_container_width=True):
                     st.session_state.selected_kw = kw
+        if naver_trend.is_configured():
+            top_trend = load_search_trend(tuple(st.session_state.top10_keywords), 90)
+            if top_trend:
+                ranked_top = naver_trend.rank_candidates(st.session_state.top10_keywords, top_trend)
+                st.markdown("**📊 네이버 검색 관심도 (최근 90일 조회)**")
+                st.caption("기간 내 최댓값=100 기준 상대 비율(절대 검색량 아님) · 최근 30일 평균이 높은 순 · 5개를 넘으면 기준 키워드를 함께 넣어 비교")
+                st.dataframe(
+                    [{
+                        "순위": r["rank"],
+                        "키워드": r["keyword"],
+                        "최근 30일 평균(상대값)": r["avg_recent_30"] if r["has_data"] else "—",
+                        "직전 대비 상승배수": f"{r['surge_ratio']:.2f}배" if r.get("surge_ratio") is not None else "—",
+                        "최근값": r["latest_ratio"] if r.get("latest_ratio") is not None else "—",
+                    } for r in ranked_top],
+                    hide_index=True,
+                    use_container_width=True,
+                )
+            else:
+                st.caption("데이터랩에서 이번 키워드들의 관심도를 불러오지 못했어요.")
+        else:
+            st.caption("📊 네이버 데이터랩은 Secrets에 NAVER_HUB_API_KEY_ID / NAVER_HUB_API_KEY를 넣으면 최근 30일 평균·상승배수를 여기에 보여 줘요.")
 
     if st.session_state.trends or st.session_state.breaking:
         with st.expander("📰 수집된 실시간 뉴스 원문 보기"):
@@ -417,6 +523,70 @@ with main_tab1:
     st.divider()
     st.header("2단계: 유튜브 대본 & 블로그 포스팅 동시 생성")
     selected_keyword = st.text_input("키워드 입력:", value=st.session_state.selected_kw)
+    selected_keyword_clean = selected_keyword.strip()
+
+    if selected_keyword_clean and naver_trend.is_configured():
+        sel_trend = load_search_trend((selected_keyword_clean,), 90)
+        sel_info = sel_trend.get(selected_keyword_clean)
+        if sel_info and sel_info.get("points"):
+            st.markdown(f"**📈 '{selected_keyword_clean}' 최근 90일 검색 관심도 추이**")
+            st.caption("기간 내 최댓값=100 기준 상대 비율(절대 검색량 아님) · 세로축 0~100")
+            st.line_chart(
+                [{"기간": p["period"], "관심도(상대값 0~100)": p["ratio"]} for p in sel_info["points"]],
+                x="기간",
+                y="관심도(상대값 0~100)",
+                height=220,
+            )
+        else:
+            st.caption("데이터랩에서 이 키워드의 추이를 불러오지 못했어요.")
+
+    if st.button("🔎 연관 키워드 후보 확장·검증", use_container_width=True):
+        if not selected_keyword_clean:
+            st.warning("먼저 2단계 키워드를 입력해 주세요.")
+        elif not API_KEY:
+            st.warning("Gemini API 키를 설정해 주세요.")
+        else:
+            with st.spinner("연관 후보를 만들고 데이터랩으로 비교 중..."):
+                try:
+                    cands = expand_related_keywords(API_KEY, selected_keyword_clean)
+                    if not cands:
+                        st.warning("후보 키워드를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+                    else:
+                        cand_trend = load_search_trend(tuple(cands), 90) if naver_trend.is_configured() else {}
+                        st.session_state.related_candidates = {
+                            "kw": selected_keyword_clean, "candidates": cands, "trend": cand_trend
+                        }
+                except Exception as e:
+                    st.error(f"연관 키워드 오류: {e}")
+
+    rc = st.session_state.get("related_candidates")
+    if rc and rc.get("kw") == selected_keyword_clean and rc.get("candidates"):
+        st.markdown(f"**'{rc['kw']}' 연관 키워드 후보 {len(rc['candidates'])}개**")
+        if rc.get("trend"):
+            ranked_c = naver_trend.rank_candidates(rc["candidates"], rc["trend"])
+            st.caption("데이터랩 공식 API 관심도 순위 · 기간 내 최댓값=100 기준 상대 비율(절대 검색량 아님)")
+            st.dataframe(
+                [{
+                    "순위": r["rank"],
+                    "후보 키워드": r["keyword"],
+                    "최근 30일 평균(상대값)": r["avg_recent_30"] if r["has_data"] else "—",
+                    "직전 대비 상승배수": f"{r['surge_ratio']:.2f}배" if r.get("surge_ratio") is not None else "—",
+                    "최근값": r["latest_ratio"] if r.get("latest_ratio") is not None else "—",
+                } for r in ranked_c],
+                hide_index=True,
+                use_container_width=True,
+            )
+        else:
+            if not naver_trend.is_configured():
+                st.caption("NCP 키(NAVER_HUB_API_KEY_ID / NAVER_HUB_API_KEY)를 넣으면 이 후보들의 데이터랩 관심도 순위를 비교해 줘요.")
+            else:
+                st.caption("데이터랩 관심도 비교는 불러오지 못했어요. 후보 목록만 보여 드려요.")
+            st.markdown(" · ".join(rc["candidates"]))
+        pick_cols = st.columns(4)
+        for idx, kw in enumerate(rc["candidates"][:12]):
+            with pick_cols[idx % 4]:
+                if st.button(kw, key=f"rel_kw_{idx}", use_container_width=True):
+                    st.session_state.selected_kw = kw
 
     if st.button("✨ 유튜브 대본 + 블로그 글 한 번에 생성하기", type="primary"):
         if not API_KEY or not selected_keyword:
@@ -464,7 +634,11 @@ with main_tab1:
             if st.button("🔄 네이버 블로그 전용 글 새로 생성하기", type="primary", use_container_width=True):
                 with st.spinner("네이버 블로그 스타일로 새롭게 작성 중..."):
                     try:
-                        n_title, n_body = rewrite_for_naver(API_KEY, gen["kw"], gen["articles"])
+                        n_title, n_body = rewrite_for_naver(
+                            API_KEY, gen["kw"], gen["articles"],
+                            advisor_keywords=st.session_state.get("creator_advisor_keywords") or [],
+                            trend_block=naver_trend.format_trend_block(load_search_trend((gen["kw"],), 90)) if naver_trend.is_configured() else "",
+                        )
                         st.session_state.naver_post = {"title": n_title, "body": n_body}
                     except Exception as e:
                         st.error(f"변환 오류: {e}")

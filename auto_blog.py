@@ -4,6 +4,7 @@ import requests
 from bs4 import BeautifulSoup
 from google import genai
 from chat_signals import fetch_signals, prompt_block
+import naver_trend
 
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CLIENT_ID = os.environ.get("BLOGGER_CLIENT_ID", "").strip()
@@ -159,6 +160,11 @@ def main():
     """
     best_kw = re.sub(r"[\n\r\d\.\-\*\#]", "", ask_gemini(kw_prompt)).strip()
 
+    trend_block = naver_trend.format_trend_block(naver_trend.fetch_search_trend([best_kw])) if best_kw else ""
+    if naver_trend.is_configured():
+        print(f"[수집] 데이터랩 검색 추이 {'포함' if trend_block else '없음'}", flush=True)
+    trend_tail = f"\n\n{trend_block}\n" if trend_block else ""
+
     search_url = f"https://{G_HOST}/rss/search?q={urllib.parse.quote(best_kw)}&hl=ko&gl=KR&ceid=KR:ko"
     r = requests.get(search_url, headers=HEADERS, timeout=10)
     r.encoding = "utf-8"
@@ -175,7 +181,7 @@ def main():
     - 맨 마지막 줄: #키워드 형태의 추천 해시태그 10개 한 줄 정리
 
     [참고 뉴스]
-    {chr(10).join(articles)}{chat_tail}
+    {chr(10).join(articles)}{chat_tail}{trend_tail}
     """
     raw_post = ask_gemini(blog_prompt)
     lines = raw_post.splitlines()
