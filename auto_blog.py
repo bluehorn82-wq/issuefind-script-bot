@@ -127,13 +127,13 @@ def clean_and_format_post(content_text: str):
             continue
         s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
         if s.startswith("### "):
-            lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; color:#222; font-weight:700;'>{s[4:].replace('#','').replace('*','').strip()}</h3>")
+            lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; font-weight:700;'>{s[4:].replace('#','').replace('*','').strip()}</h3>")
         elif s.startswith("## "):
-            lines_html.append(f"<h2 style='margin-top:32px; margin-bottom:12px; font-size:22px; color:#111; border-bottom:2px solid #eee; padding-bottom:6px; font-weight:700;'>{s[3:].replace('#','').replace('*','').strip()}</h2>")
+            lines_html.append(f"<h2 style='margin-top:32px; margin-bottom:12px; font-size:22px; border-bottom:2px solid rgba(255,255,255,.25); padding-bottom:6px; font-weight:700;'>{s[3:].replace('#','').replace('*','').strip()}</h2>")
         elif s.startswith("- ") or s.startswith("* "):
-            lines_html.append(f"<p style='line-height:1.8; font-size:16px; color:#333; margin-left:12px; margin-bottom:8px;'>• {s[2:].replace('*','').strip()}</p>")
+            lines_html.append(f"<p style='line-height:1.8; font-size:16px; margin-left:12px; margin-bottom:8px;'>• {s[2:].replace('*','').strip()}</p>")
         else:
-            lines_html.append(f"<p style='line-height:1.85; font-size:16px; color:#333; margin-bottom:14px;'>{s.replace('##','').replace('**','').strip()}</p>")
+            lines_html.append(f"<p style='line-height:1.85; font-size:16px; margin-bottom:14px;'>{s.replace('##','').replace('**','').strip()}</p>")
     return "".join(lines_html), labels
 
 def main():

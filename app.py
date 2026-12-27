@@ -95,16 +95,16 @@ def clean_and_format_post(content_text: str):
 
         if s.startswith("### "):
             title_txt = s[4:].replace("#", "").replace("*", "").strip()
-            lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; color:#222; font-weight:700;'>{title_txt}</h3>")
+            lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; font-weight:700;'>{title_txt}</h3>")
         elif s.startswith("## "):
             title_txt = s[3:].replace("#", "").replace("*", "").strip()
-            lines_html.append(f"<h2 style='margin-top:32px; margin-bottom:12px; font-size:22px; color:#111; border-bottom:2px solid #eee; padding-bottom:6px; font-weight:700;'>{title_txt}</h2>")
+            lines_html.append(f"<h2 style='margin-top:32px; margin-bottom:12px; font-size:22px; border-bottom:2px solid rgba(255,255,255,.25); padding-bottom:6px; font-weight:700;'>{title_txt}</h2>")
         elif s.startswith("- ") or s.startswith("* "):
             item_txt = s[2:].replace("*", "").strip()
-            lines_html.append(f"<p style='line-height:1.8; font-size:16px; color:#333; margin-left:12px; margin-bottom:8px;'>• {item_txt}</p>")
+            lines_html.append(f"<p style='line-height:1.8; font-size:16px; margin-left:12px; margin-bottom:8px;'>• {item_txt}</p>")
         else:
             clean_p = s.replace("##", "").replace("**", "").strip()
-            lines_html.append(f"<p style='line-height:1.85; font-size:16px; color:#333; margin-bottom:14px;'>{clean_p}</p>")
+            lines_html.append(f"<p style='line-height:1.85; font-size:16px; margin-bottom:14px;'>{clean_p}</p>")
 
     return "".join(lines_html), labels
 

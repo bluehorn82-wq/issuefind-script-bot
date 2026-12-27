@@ -113,7 +113,7 @@ def image_html(title: str, used: str = "") -> str:
                     license_txt = "" if not p["lic"] else f" · <a href='{e(p['lic_url'])}' target='_blank' rel='noopener noreferrer'>{e(p['lic'])}</a>" if p["lic_url"].startswith("https://") else f" · {e(p['lic'])}"
                     print(f"[사진 선택] {p['page']}", flush=True)
                     return (f"<div style='margin:0 0 20px 0; text-align:center;'><img src='{e(p['url'])}' alt='{e(title)} 자료사진' style='max-width:100%; height:auto; border-radius:8px;'/>"
-                            f"<p style='font-size:12px; color:#888; margin-top:6px;'>자료사진 · {e(p['by'])} / <a href='{e(p['page'])}' target='_blank' rel='noopener noreferrer'>{e(p['site'])}</a>{license_txt}</p></div>")
+                            f"<p style='font-size:12px; color:#aaaaaa; margin-top:6px;'>자료사진 · {e(p['by'])} / <a href='{e(p['page'])}' target='_blank' rel='noopener noreferrer'>{e(p['site'])}</a>{license_txt}</p></div>")
                 if checked >= 10:
                     return ""
     except Exception as e:

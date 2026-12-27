@@ -90,11 +90,11 @@ def market_html(rows: list) -> str:
     out = ""
     for m in rows:
         up = m["diff"] >= 0
-        color, mark = ("#d92d20", "▲") if up else ("#1d4ed8", "▼")
-        out += (f"<tr><td style='padding:10px 6px; border-bottom:1px solid #eee;'><b>{m['name']}</b><br><span style='font-size:12px; color:#666;'>{day_txt(m['date'])}</span></td>"
-                f"<td style='padding:10px 6px; border-bottom:1px solid #eee; text-align:right;'>{fmt(m['price'])}</td>"
-                f"<td style='padding:10px 6px; border-bottom:1px solid #eee; text-align:right; color:{color};'>{mark} {fmt(abs(m['diff']))}<br>({m['pct']:+.2f}%)</td></tr>")
-    return f"<table style='width:100%; border-collapse:collapse; font-size:16px; color:#222; margin-bottom:8px;'>{out}</table>"
+        color, mark = ("#ff6b6b", "▲") if up else ("#60a5fa", "▼")
+        out += (f"<tr><td style='padding:10px 6px; border-bottom:1px solid rgba(255,255,255,.18);'><b>{m['name']}</b><br><span style='font-size:12px; color:#aaaaaa;'>{day_txt(m['date'])}</span></td>"
+                f"<td style='padding:10px 6px; border-bottom:1px solid rgba(255,255,255,.18); text-align:right;'>{fmt(m['price'])}</td>"
+                f"<td style='padding:10px 6px; border-bottom:1px solid rgba(255,255,255,.18); text-align:right; color:{color};'>{mark} {fmt(abs(m['diff']))}<br>({m['pct']:+.2f}%)</td></tr>")
+    return f"<table style='width:100%; border-collapse:collapse; font-size:16px; margin-bottom:8px;'>{out}</table>"
 
 def unknown_numbers(text: str, source: str) -> list:
     """원본 자료에 없는 숫자 (한 자리 수 제외)"""
@@ -109,7 +109,7 @@ def unknown_numbers(text: str, source: str) -> list:
 
 def body_html(text: str, news: list) -> str:
     out = []
-    h2 = "<h2 style='margin-top:32px; margin-bottom:12px; font-size:21px; color:#111; border-left:4px solid #1d4ed8; padding-left:10px; font-weight:700;'>{}</h2>"
+    h2 = "<h2 style='margin-top:32px; margin-bottom:12px; font-size:21px; border-left:4px solid #60a5fa; padding-left:10px; font-weight:700;'>{}</h2>"
     for line in text.splitlines():
         s = line.strip()
         if not s or (s.startswith("#") and not s.startswith("##")):
@@ -123,9 +123,9 @@ def body_html(text: str, news: list) -> str:
         if s.startswith("##"):
             out.append(h2.format(s.lstrip("# ")))
         elif s.startswith(("- ", "* ")):
-            out.append(f"<p style='line-height:1.8; font-size:16px; color:#333; margin-left:12px; margin-bottom:8px;'>• {s[2:]}</p>")
+            out.append(f"<p style='line-height:1.8; font-size:16px; margin-left:12px; margin-bottom:8px;'>• {s[2:]}</p>")
         else:
-            out.append(f"<p style='line-height:1.85; font-size:16px; color:#333; margin-bottom:12px;'>{s}</p>")
+            out.append(f"<p style='line-height:1.85; font-size:16px; margin-bottom:12px;'>{s}</p>")
     return "".join(out)
 
 def already_posted(token: str, prefix: str) -> bool:
@@ -222,9 +222,9 @@ def main():
     photo = image_html(title.split("]", 1)[-1].strip())
     content = photo
     if market:
-        content += f"<h2 style='font-size:21px; color:#111; border-left:4px solid #1d4ed8; padding-left:10px;'>{MARKER}</h2>{market_html(market)}<p style='font-size:13px; color:#666;'>전 거래일 대비이며, 항목마다 적힌 날짜 기준입니다. 환율은 조회 시점의 시장 시세로 은행 고시 환율과 다를 수 있습니다.</p>"
+        content += f"<h2 style='font-size:21px; border-left:4px solid #60a5fa; padding-left:10px;'>{MARKER}</h2>{market_html(market)}<p style='font-size:13px; color:#aaaaaa;'>전 거래일 대비이며, 항목마다 적힌 날짜 기준입니다. 환율은 조회 시점의 시장 시세로 은행 고시 환율과 다를 수 있습니다.</p>"
     content += body_html(text, news)
-    content += "<p style='font-size:13px; color:#666; margin-top:28px;'>이 글은 공개된 뉴스와 시세를 정리한 것으로, 투자 권유가 아닙니다.</p>"
+    content += "<p style='font-size:13px; color:#aaaaaa; margin-top:28px;'>이 글은 공개된 뉴스와 시세를 정리한 것으로, 투자 권유가 아닙니다.</p>"
     labels = build_labels(["경제브리핑"] + re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", text))
 
     if DRY_RUN:
