@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import requests
 from bs4 import BeautifulSoup
 from google import genai
+from chat_signals import fetch_signals, prompt_block
 
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CLIENT_ID = os.environ.get("BLOGGER_CLIENT_ID", "").strip()
@@ -143,13 +144,17 @@ def main():
     recent_titles = get_recent_post_titles(access_token)
     hot_list = fetch_hot_trends()
 
+    chat_block = prompt_block(fetch_signals(), related_only=True, indent="    ")
+    chat_tail = f"\n\n{chat_block}\n" if chat_block else ""
+    print(f"[수집] 단톡방 참고 소재 {'포함' if chat_block else '없음'}", flush=True)
+
     kw_prompt = f"""
     아래는 지금 대한민국에서 실시간으로 검색량이 급상승 중인 키워드와 주요 경제/IT 뉴스입니다.
     {chr(10).join(hot_list)}
 
     [최근 이미 작성한 글 제목 (아래 주제와 겹치는 키워드는 절대 제외)]
     {chr(10).join(recent_titles)}
-
+{chat_tail}
     위 목록에서 1) 오늘 대중의 검색 관심이 가장 뜨겁고, 2) 구글 애드센스 정책에 안전하며(범죄/사고/자극적 가십 제외), 3) 사람들이 정보를 찾아 읽을 만한 최고의 핵심 키워드 단 1개만 뽑아 출력하세요. 다른 설명이나 기호는 절대 쓰지 마세요.
     """
     best_kw = re.sub(r"[\n\r\d\.\-\*\#]", "", ask_gemini(kw_prompt)).strip()
@@ -170,7 +175,7 @@ def main():
     - 맨 마지막 줄: #키워드 형태의 추천 해시태그 10개 한 줄 정리
 
     [참고 뉴스]
-    {chr(10).join(articles)}
+    {chr(10).join(articles)}{chat_tail}
     """
     raw_post = ask_gemini(blog_prompt)
     lines = raw_post.splitlines()

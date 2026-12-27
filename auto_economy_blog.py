@@ -7,6 +7,7 @@ import requests
 from bs4 import BeautifulSoup
 from images import image_html
 from auto_blog import BLOG_ID, HEADERS, ask_gemini, build_labels, get_access_token, send_telegram
+from chat_signals import fetch_signals, prompt_block
 
 KST = timezone(timedelta(hours=9))
 DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
@@ -174,6 +175,9 @@ def main():
     market_txt = "\n".join(f"- {m['name']} ({day_txt(m['date'])}): {fmt(m['price'])}, 전 거래일 대비 {fmt(abs(m['diff']))} {'상승' if m['diff'] >= 0 else '하락'} ({abs(m['pct']):.2f}%)" for m in market) or "- 없음"
     news_txt = "\n".join(f"[뉴스 {i}] {n['title']}\n  {n['desc']}" for i, n in enumerate(news, 1))
     count = min(5, len(news))
+    chat_block = prompt_block(fetch_signals(), indent="    ")
+    chat_section = f"\n\n{chat_block}\n" if chat_block else ""
+    print(f"[수집] 단톡방 참고 소재 {'포함' if chat_block else '없음'}", flush=True)
 
     prompt = f"""
     당신은 경제를 잘 모르는 사람도 이해하기 쉽게 정리하는 경제 블로거입니다.
@@ -200,7 +204,7 @@ def main():
 {market_txt}
 
     [오늘 뉴스]
-{news_txt}
+{news_txt}{chat_section}
     """
     source = f"{market_txt}\n{news_txt}\n{now.year} {now.month} {now.day}"
     title, text = write_post(prompt, source, prefix)

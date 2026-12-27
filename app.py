@@ -5,11 +5,43 @@ import urllib.parse
 import re
 import time
 from google import genai
+import chat_signals
 
 st.set_page_config(page_title="유튜브 & 블로그 핫이슈 자동 생성기", page_icon="🎬", layout="wide")
 
 from auth import require_password
 require_password()
+
+@st.cache_data(ttl=300)
+def load_chat_signals():
+    """단톡방 공개 파생 집계. 실패하면 빈 dict를 돌려주고 앱은 계속 돈다."""
+    return chat_signals.fetch_signals()
+
+def render_chat_signals(data):
+    """💬 오늘의 단톡방 키워드 섹션. 데이터가 없거나 실패해도 조용히 안내만 한다."""
+    if not data or (not data.get("stocks") and not data.get("keywords")):
+        st.caption("단톡방 요약을 아직 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.")
+        return
+    updated = (data.get("updated_at") or data.get("date") or "").replace("T", " ")[:16]
+    st.caption((f"업데이트 {updated} · " if updated else "") + chat_signals.DISCLAIMER)
+    col_s, col_k = st.columns(2)
+    with col_s:
+        st.markdown("**종목 언급**")
+        stocks = data.get("stocks") or []
+        if not stocks:
+            st.caption("최근 하루 종목 언급이 없었어요.")
+        for s in stocks:
+            tone = chat_signals.TONE.get(s.get("tone"), s.get("tone") or "분위기 미상")
+            label = f"{s.get('name', '')} ({s.get('code', '')})" if s.get("name") and s.get("code") else (s.get("name") or s.get("code") or "")
+            st.markdown(f"**{label}** · {s.get('mentions', 0)}회 · {tone}  \n{s.get('summary_1line', '')}")
+    with col_k:
+        st.markdown("**화제 키워드**")
+        keywords = data.get("keywords") or []
+        if not keywords:
+            st.caption("최근 하루 화제 키워드가 없었어요.")
+        for k in chat_signals.ordered_keywords(keywords):
+            cat = chat_signals.CATEGORY.get(k.get("category"), k.get("category") or "기타")
+            st.markdown(f"**{k.get('keyword', '')}** · {cat} · {k.get('mentions', 0)}회  \n{k.get('summary_1line', '')}")
 
 API_KEY = str(st.secrets["GEMINI_API_KEY"]).strip() if "GEMINI_API_KEY" in st.secrets else ""
 BLOGGER_CLIENT_ID = str(st.secrets.get("BLOGGER_CLIENT_ID", "")).strip()
@@ -345,6 +377,9 @@ for key, default in defaults.items():
 main_tab1, main_tab2 = st.tabs(["📰 핫이슈 콘텐츠 & 구글·네이버 자동발행", "🛍️ 네이버 쇼핑 커넥트 수익 리뷰 생성기"])
 
 with main_tab1:
+    st.subheader("💬 오늘의 단톡방 키워드")
+    render_chat_signals(load_chat_signals())
+    st.divider()
     st.header("1단계: 분야 선택 & 핵심 키워드 TOP 10 추출")
     selected_category = st.selectbox("분야 선택:", list(CATEGORY_MAP.keys()))
 
