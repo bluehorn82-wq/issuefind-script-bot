@@ -14,6 +14,7 @@ API = "https://graph.threads.net"
 FEED = "https://hotissuefind.blogspot.com/feeds/posts/default?alt=json&max-results=10"
 ACCOUNTS = {"hitissuefind", "hotissuefind"}  # 블로그용 계정에만 올린다. 개인 계정 토큰이면 멈춘다
 MAX_LEN = 300
+FIXED = os.environ.get("FIXED_TEXT", "").replace("\\n", "\n").strip()  # 직접 실행할 때 넣은 문구. 있으면 AI가 새로 쓰지 않음
 
 def call(method: str, path: str, **params) -> dict:
     """토큰이 오류 문구에 섞이지 않게 상태와 메시지만 남김"""
@@ -86,7 +87,7 @@ def main():
     if not posts:
         return
     post = posts[0]
-    text = write(post)
+    text = FIXED or write(post)
     if DRY_RUN:
         print(f"===== 시험 실행 (올리지 않음) =====\n{text}\n링크: {post['url']}\n===== 끝 =====", flush=True)
         return
