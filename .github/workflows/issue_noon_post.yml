@@ -1,9 +1,10 @@
 name: Auto Issue Noon Blogger
 
 on:
-  schedule:
+  # 낮 예약은 2026-12-27 사용자 요청으로 끔. 다시 켜려면 schedule과 cron 줄의 # 제거
+  # schedule:
     # UTC 03:07 = 한국시간(KST) 매일 낮 12:07. 예약이 20~50분 늦어 12:30쯤 발행됨
-    - cron: '7 3 * * *'
+    # - cron: '7 3 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

@@ -4,8 +4,8 @@ on:
   schedule:
     # UTC 22:30 = 한국시간(KST) 매일 아침 07:30
     - cron: '30 22 * * *'
-    # UTC 09:30 = 한국시간(KST) 매일 저녁 18:30
-    - cron: '30 9 * * *'
+    # 저녁 18:30은 2026-12-27 사용자 요청으로 끔. 다시 켜려면 아래 줄의 # 제거
+    # - cron: '30 9 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
