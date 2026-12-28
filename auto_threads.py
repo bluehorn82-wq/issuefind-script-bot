@@ -24,6 +24,27 @@ NOTE = ("이 글은 블로그 글을 줄인 SNS 글이라 제목이 없고 내�
         "마지막 줄의 짧은 질문(예: '여러분은 어떻게 보시나요?')은 독자에게 의견을 묻는 표현이라 "
         "자료에 없는 사실을 지어낸 것이 아니며, 특정 상품·종목의 매수·매도나 투자 판단을 묻는 질문이 아니면 문제가 아닙니다. "
         "반대로 매수·매도·투자 여부를 묻거나 유도하는 질문이면 문제로 적으세요.")
+# --- X(트위터) 복사용 문구: 추가 API 호출 없이 순수 파이썬으로 만든다 (비용 0원) ---
+X_LIMIT = 280       # X 무료 계정 가중치 한도
+X_URL_WEIGHT = 23   # X는 링크 길이와 무관하게 t.co 기준 23으로 센다
+X_TAG_MAX = 3       # 해시태그 최대 개수
+X_TAG_LEN = 10      # 해시태그 하나의 최대 글자 수
+_PARTICLES = ("에서는", "으로서", "으로써", "이라는", "이라며", "이라고", "한테서", "에게서", "까지는", "부터는",
+              "처럼", "보다", "에게", "한테", "으로", "에서", "부터", "까지", "라고", "하고", "이며", "이나",
+              "이랑", "은", "는", "이", "가", "을", "를", "의", "에", "와", "과", "도", "만", "로", "랑",
+              "마다", "조차", "뿐")
+_TAG_STOP = {
+    "오늘", "내일", "어제", "이번", "지난", "올해", "내년", "가장", "정말", "매우", "너무", "많이", "다시", "이미",
+    "아직", "모든", "어떤", "어디", "언제", "누가", "무엇", "어떻게", "그리고", "그러나", "하지만", "그래서", "때문",
+    "경우", "대한", "통해", "위해", "관련", "가운데", "안팎", "이후", "이전", "당시", "현재", "최근", "단독", "속보",
+    "종합", "총정리", "정리", "공개", "발표", "확인", "소식", "화제", "논란", "이슈", "사건", "문제", "상황", "내용",
+    "결과", "이유", "방법", "정보", "모음", "리스트", "순위", "정도", "가능", "필요", "중요", "주의", "안내", "알림",
+    "업데이트", "리뷰", "후기", "추천", "비교", "분석", "전망", "시리즈", "사진", "영상", "기자", "인터뷰", "현장",
+    "뉴스", "오전", "오후", "기준", "대비", "여러분", "우리", "저희", "자신", "사람", "분들", "여러", "각각", "서로",
+    "모두", "전체", "일부", "단지", "또한", "등등", "소감", "순간", "이변", "눈물", "돌직구", "코너", "최고", "최초",
+    "수상", "우승", "선정", "개최", "최종", "핵심", "필수",
+}
+_TAG_NOUN_FACE = {"화면", "장면", "표면", "측면", "내면", "외면", "단면", "전면", "후면", "수면", "계면", "지면"}
 
 def call(method: str, path: str, **params) -> dict:
     """토큰이 오류 문구에 섞이지 않게 상태와 메시지만 남김"""
@@ -62,6 +83,160 @@ def urls_in(text: str) -> set:
 def link_reply(url: str) -> str:
     """본문 아래 첫 답글로 달 블로그 링크 문구"""
     return f"{REPLY_LEAD}\n{url}"
+
+def _x_char_weight(ch: str) -> int:
+    """X(twitter-text v3) 가중치: ASCII·라틴·일부 문장부호=1, 한글·CJK·이모지=2"""
+    o = ord(ch)
+    if o <= 0x10FF or 0x2000 <= o <= 0x200D or 0x2010 <= o <= 0x201F or 0x2032 <= o <= 0x2037:
+        return 1
+    return 2
+
+def x_weight(text: str) -> int:
+    """X 글자수 가중치. URL은 길이와 상관없이 23으로 센다"""
+    s = text or ""
+    total, pos = 0, 0
+    for m in URL_RE.finditer(s):
+        total += sum(_x_char_weight(c) for c in s[pos:m.start()]) + X_URL_WEIGHT
+        pos = m.end()
+    return total + sum(_x_char_weight(c) for c in s[pos:])
+
+def _x_truncate(s: str, budget: int, suffix: str = "…") -> str:
+    """s를 X 가중치 budget 안으로 줄이고, 잘렸으면 끝에 suffix를 붙인다"""
+    if budget <= 0:
+        return ""
+    if x_weight(s) <= budget:
+        return s
+    limit = budget - x_weight(suffix)
+    if limit <= 0:
+        return ""
+    out, used, pos = [], 0, 0
+    marks = list(URL_RE.finditer(s))
+    for i in range(len(marks) + 1):
+        end = marks[i].start() if i < len(marks) else len(s)
+        for ch in s[pos:end]:
+            w = _x_char_weight(ch)
+            if used + w > limit:
+                return "".join(out).rstrip(" ,·-") + suffix
+            out.append(ch)
+            used += w
+        if i == len(marks):
+            break
+        if used + X_URL_WEIGHT > limit:
+            return "".join(out).rstrip(" ,·-") + suffix
+        out.append(marks[i].group(0))
+        used += X_URL_WEIGHT
+        pos = marks[i].end()
+    return "".join(out).rstrip() + suffix
+
+def _tag_tokens(s: str) -> list:
+    """해시태그 후보 단어: 한글/영문 2자 이상, 숫자·불용어·조사·동사형 제외"""
+    out = []
+    for raw in re.split(r"[\s,.;:!?\"'“”‘’()\[\]{}<>·…/|~`^_+*=—-]+", s or ""):
+        tok = re.sub(r"[^0-9A-Za-z가-힣]", "", raw)
+        if len(tok) < 2 or any(c.isdigit() for c in tok) or tok in _TAG_STOP:
+            continue
+        if re.search(r"(요|다|며|지만|는데|면서|으며|하며|해서|되어|되고|하는|되는|받는|있는|없는|않는)$", tok):
+            continue
+        if re.search(r"(았|었|했|였|으|하|되)고$", tok) or re.search(r"(하면|되면|이면|으면|지면)$", tok) \
+                or re.search(r"(해서|되어서|이어서|아서|어서)$", tok):
+            continue
+        if tok.endswith("면") and tok not in _TAG_NOUN_FACE:
+            continue
+        for p in _PARTICLES:
+            if len(tok) - len(p) >= 2 and tok.endswith(p):
+                tok = tok[:-len(p)]
+                break
+        if len(tok) < 2 or len(tok) > X_TAG_LEN or tok in _TAG_STOP or tok.endswith("는"):
+            continue
+        if any(c.isdigit() for c in tok):
+            continue
+        out.append(tok)
+    return out
+
+def _make_hashtags(title: str, text: str) -> list:
+    """제목 핵심어 우선, 부족하면 본문 빈도순으로 해시태그 2~3개"""
+    tags = []
+    def add(tag: str):
+        if not tag or len(tag) < 2 or len(tag) > X_TAG_LEN or len(tags) >= X_TAG_MAX:
+            return
+        low = tag.lower()
+        for e in tags:
+            el = e.lower()
+            if low == el or low in el or el in low:
+                return
+        tags.append(tag)
+    tt = _tag_tokens(title or "")
+    i = 0
+    while i < len(tt) and len(tags) < X_TAG_MAX:
+        tok = tt[i]
+        nxt = tt[i + 1] if i + 1 < len(tt) else ""
+        if (re.fullmatch(r"[A-Za-z]{2,5}", tok) and tok.isupper()
+                and re.fullmatch(r"[가-힣]{2,}", nxt) and len(tok) + len(nxt) <= X_TAG_LEN):
+            add(tok + nxt)  # KBS + 연예대상 -> #KBS연예대상
+            i += 2
+            continue
+        add(tok)
+        i += 1
+    counts, first = {}, {}
+    for idx, tok in enumerate(_tag_tokens(text or "")):
+        counts[tok] = counts.get(tok, 0) + 1
+        first.setdefault(tok, idx)
+    for tok in sorted(counts, key=lambda t: (-counts[t], first[t])):
+        if len(tags) >= X_TAG_MAX:
+            break
+        add(tok)
+    return ["#" + t for t in tags[:X_TAG_MAX]]
+
+def _x_assemble(body: str, url: str, tags_line: str) -> str:
+    """본문 + 빈 줄 + URL + 줄바꿈 + 해시태그"""
+    out = body
+    if url:
+        out = f"{out}\n\n{url}" if out else url
+    if tags_line:
+        out = f"{out}\n{tags_line}" if out else tags_line
+    return out
+
+def build_x_copy(text: str, url: str, title: str = "") -> str:
+    """스레드 본문을 X(트위터)에 그대로 붙여넣을 문구로 바꾼다.
+    본문 + 빈 줄 + 링크(X 23 고정) + 해시태그 2~3개. 추가 API 호출 없음(비용 0원).
+    280 가중치를 넘으면 마지막 줄부터 덜어내고, 그래도 넘치면 마지막으로 남는 줄을 …로 줄여 맞춘다."""
+    lines = [re.sub(r"\s+", " ", l).strip() for l in (text or "").splitlines() if l.strip()]
+    url = (url or "").strip()
+    tags_line = " ".join(_make_hashtags(title or "", text or ""))
+    if tags_line and x_weight(_x_assemble("", url, tags_line)) > X_LIMIT - 20:
+        tags_line = ""  # 해시태그가 비정상적으로 길 때(드묾) 링크만 남긴다
+    if not lines and not url and not tags_line:
+        return ""
+    full = _x_assemble("\n".join(lines), url, tags_line)
+    if x_weight(full) <= X_LIMIT:
+        return full
+    rest = _x_assemble("", url, tags_line)
+    body_budget = X_LIMIT - x_weight(rest) - (2 if rest else 0)
+    for n in range(len(lines) - 1, 0, -1):  # 마지막 줄(질문)부터 덜어낸다
+        cand = _x_assemble("\n".join(lines[:n]), url, tags_line)
+        if x_weight(cand) <= X_LIMIT:
+            return cand
+    kept, used = [], 0
+    for line in lines:  # 첫 줄 훅부터 채우고, 넘치는 줄은 …로 자른다
+        sep = 1 if kept else 0
+        lw = x_weight(line)
+        if used + sep + lw <= body_budget:
+            kept.append(line)
+            used += sep + lw
+            continue
+        piece = _x_truncate(line, body_budget - used - sep)
+        if piece:
+            kept.append(piece)
+        break
+    return _x_assemble("\n".join(kept), url, tags_line)
+
+def x_copy_for(post: dict, text: str) -> str:
+    """X 복사용 문구. 오류가 나도 스레드 게시 흐름을 막지 않는다"""
+    try:
+        return build_x_copy(text, post.get("url", ""), post.get("title", ""))
+    except Exception as e:
+        print(f"[X 복사용 생성 실패] {e}", flush=True)
+        return ""
 
 def already_posted() -> set:
     """이미 올린 블로그 URL(정규화 키) 모음.
@@ -153,11 +328,18 @@ def publish(post: dict, text: str) -> dict:
         except RuntimeError as e:
             reply_err = str(e)[:200]
             print(f"[링크 답글 실패 {attempt}차] {reply_err}", flush=True)
+    x_copy = x_copy_for(post, text)
+    next_note = "\n📋 [X 복사용] 문구는 바로 다음 메시지 — 길게 눌러 복사해 X에 붙여넣기" if x_copy else ""
     if reply_err:
         send_telegram(f"🧵 [스레드 글 게시 완료] 본문은 올라갔지만 링크 답글은 실패했습니다.\n{text}\n🔗 {link}\n"
-                      f"⚠️ [링크 답글 실패] 아래 링크를 직접 답글로 달아 주세요.\n{post['url']}\n(원인: {reply_err})")
+                      f"⚠️ [링크 답글 실패] 아래 링크를 직접 답글로 달아 주세요.\n{post['url']}\n(원인: {reply_err}){next_note}")
     else:
-        send_telegram(f"🧵 [스레드 글 게시 완료]\n{text}\n💬 첫 답글에 링크 첨부\n🔗 {link}")
+        send_telegram(f"🧵 [스레드 글 게시 완료]\n{text}\n💬 첫 답글에 링크 첨부\n🔗 {link}{next_note}")
+    if x_copy:
+        try:  # 별도 메시지 1통: 안내문 없이 순수 복사용 문구만 (길게 눌러 복사 -> X 붙여넣기)
+            send_telegram(x_copy)
+        except Exception as e:
+            print(f"[X 복사용 알림 실패] {e}", flush=True)
     return {"id": post_id, "link": link, "reply_id": reply_id, "reply_error": reply_err}
 
 def main():
@@ -175,7 +357,9 @@ def main():
     post = posts[0]
     text = FIXED or write(post)
     if DRY_RUN:
-        print(f"===== 시험 실행 (올리지 않음) =====\n[본문]\n{text}\n[첫 답글]\n{link_reply(post['url'])}\n===== 끝 =====", flush=True)
+        x_copy = x_copy_for(post, text)
+        print(f"===== 시험 실행 (올리지 않음) =====\n[본문]\n{text}\n[첫 답글]\n{link_reply(post['url'])}\n"
+              f"[X 복사용 (가중치 {x_weight(x_copy)}/{X_LIMIT})]\n{x_copy}\n===== 끝 =====", flush=True)
         return
     res = publish(post, text)
     print(f"[게시 완료] 글 {res['id']} 답글 {res['reply_id'] or '실패'}", flush=True)
