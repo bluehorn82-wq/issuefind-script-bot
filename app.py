@@ -7,6 +7,7 @@ import time
 from google import genai
 import chat_signals
 import naver_trend
+import seo_guide
 
 st.set_page_config(page_title="유튜브 & 블로그 핫이슈 자동 생성기", page_icon="🎬", layout="wide")
 
@@ -114,16 +115,33 @@ def clean_and_format_post(content_text: str):
     raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
     labels = build_labels(raw_tags)
 
+    lines = content_text.split("\n")
     lines_html = []
-    for line in content_text.split("\n"):
-        s = line.strip()
-        if not s or "추천 해시태그" in s or "해시태그 10개" in s:
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        i += 1
+        if not s or "추천 해시태그" in s or "해시태그 10개" in s or seo_guide.is_meta_leak_line(s):
+            continue
+        if seo_guide.is_table_row(s):
+            block = [s]
+            while i < len(lines) and seo_guide.is_table_row(lines[i].strip()):
+                block.append(lines[i].strip())
+                i += 1
+            lines_html.append(seo_guide.table_html(
+                block,
+                table_style="width:100%; border-collapse:collapse; font-size:15px; margin:16px 0; color:inherit;",
+                cell_style="padding:8px 10px; border:1px solid rgba(150,150,150,.45); text-align:left; vertical-align:top;",
+                head_style="padding:8px 10px; border:1px solid rgba(150,150,150,.45); text-align:left; font-weight:700; background:rgba(150,150,150,.12);",
+            ))
             continue
         if s.startswith("#") and not s.startswith("##"):
             continue
         s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
-
-        if s.startswith("### "):
+        check = seo_guide.parse_checklist(s)
+        if check:
+            lines_html.append(f"<p style='line-height:1.8; font-size:16px; margin-left:12px; margin-bottom:8px;'>{check[0]} {check[1]}</p>")
+        elif s.startswith("### "):
             title_txt = s[4:].replace("#", "").replace("*", "").strip()
             lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; font-weight:700;'>{title_txt}</h3>")
         elif s.startswith("## "):
@@ -204,6 +222,17 @@ def ask_gemini(api_key, prompt):
             continue
     raise last_err
 
+def render_seo_meta(seo):
+    """화면에 SEO 메타(제목 후보 3개·검색 설명문·핵심 키워드)를 보여 준다"""
+    if not seo:
+        return
+    if seo.get("seo_titles"):
+        st.caption("SEO 제목 후보: " + " / ".join(seo["seo_titles"]))
+    if seo.get("description"):
+        st.caption("검색 설명문: " + seo["description"])
+    if seo.get("keywords"):
+        st.caption("핵심 키워드: " + ", ".join(seo["keywords"]))
+
 def rewrite_for_naver(api_key, keyword, articles, advisor_keywords=None, trend_block=""):
     extra_blocks = ""
     if trend_block:
@@ -215,33 +244,46 @@ def rewrite_for_naver(api_key, keyword, articles, advisor_keywords=None, trend_b
             + f"\n    이 중 '{keyword}' 글에 자연스럽게 어울리는 것이 있으면 소재로 참고하되, 주제를 벗어나게 억지로 넣지 마세요."
         )
     prompt = f"""
+    {seo_guide.SEO_PRINCIPLES}
+
     당신은 일 방문자 3만 명의 친근하고 소통을 잘하는 네이버 파워블로거입니다.
     아래 '{keyword}' 관련 뉴스 자료를 바탕으로 **네이버 블로그 검색 상위 노출(C-Rank/DIA)에 최적화된 글**을 새롭게 작성하세요.
+
+    {seo_guide.SEO_HEADER_GUIDE}
 
     [작성 규칙]
     1. 문체: 이웃에게 다정하게 이야기하듯 부드러운 구어체('~해요', '~했어요', '~인데요')를 사용하세요.
     2. 가독성: 스마트폰으로 읽기 편하게 2~3문장마다 반드시 빈 줄(엔터)을 넣어 문단을 짧게 나누세요.
-    3. 기호 금지: 본문 안에 '#', '##', '**', '-' 같은 마크다운 특수기호를 절대 쓰지 마세요. 소제목은 '1. 소제목 내용' 형태로 적으세요.
+    3. 기호: 마크다운 제목 기호(#, ##, **)는 쓰지 마세요. 큰 소제목(H2)은 '■ '로 시작하고 2~4개, 세부 소제목(H3)은 '▪ '로 시작하세요.
     4. 구성:
-       - 첫 줄: 네이버 검색 유입이 잘 되는 제목 1개 (키워드 '{keyword}'를 앞쪽에 배치)
-       - 본문: 공감형 인사말 -> 핵심 내용 3~4개 문단(중간에 [사진 추천: 검색할 이미지 설명] 표기) -> 요약 및 이웃 소통 질문
+       - 도입 2~3문장: 검색자의 궁금증을 첫 부분에서 바로 해결하도록 핵심부터
+       - 본문: 공감형 인사말 -> 핵심 내용 3~4개 문단(중간에 [사진 추천: 검색할 이미지 설명] 표기). 실제 사용 상황과 구체적인 사례는 자료에 근거가 있을 때만 넣으세요(없으면 지어내지 마세요).
+       - 표: 비교·정리에 필요할 때만 '| 항목 | 내용 |' 형식으로 쓰고 둘째 줄은 '| --- | --- |'로 구분하세요. 표의 숫자는 자료에 있는 것만 쓰세요.
+       - 체크리스트: 독자가 확인할 점을 '□ 내용' 형식으로 2~4개.
+       - 요약 및 이웃 소통 질문
+       - '■ 자주 묻는 질문' 아래 '▪ Q1. 질문'과 답변 형식으로 4~5개. 앞 본문에 쓴 내용만으로 만드세요.
+       - '■ 참고한 공식 자료': 자료에 나온 기관·보도자료만 적고, 올리기 전에 공식 기관 자료로 확인할 항목을 1~2줄로 안내하세요. 없는 기관명·URL·통계는 지어내지 마세요.
        - 맨 마지막 줄: #키워드 형태의 네이버 태그 10개 한 줄 정리
+    {seo_guide.SEO_SOURCE_RULE}
 
     [참고 뉴스 자료]
     {articles}{extra_blocks}
     """
     raw = ask_gemini(api_key, prompt).strip()
-    cleaned = raw.replace("**", "").replace("##", "").replace("###", "")
-    lines = cleaned.splitlines()
-    naver_title = lines[0].replace("제목:", "").strip() if lines else f"{keyword} 핵심 정리"
-    naver_body = "\n".join(lines[1:]).strip() if len(lines) > 1 else cleaned
+    parsed = seo_guide.parse_output(raw, default_title=f"{keyword} 핵심 정리")
+    naver_title = parsed["title"] or f"{keyword} 핵심 정리"
+    naver_body = parsed["body"].replace("**", "").replace("##", "").replace("###", "")
     naver_body += "\n\n이 포스팅은 네이버 쇼핑 커넥트 활동의 일환으로, 판매 발생 시 수수료를 제공받습니다."
-    return naver_title, naver_body
+    return naver_title, naver_body, parsed
 
 def generate_shopping_connect_review(api_key, product_name, product_features, target_audience, affiliate_link):
     prompt = f"""
+    {seo_guide.SEO_PRINCIPLES}
+
     당신은 구매 전환율이 매우 높은 대한민국 최고의 쇼핑 리뷰 전문 네이버 파워블로거입니다.
     아래 상품 정보를 바탕으로 **네이버 블로그 검색 상위 노출과 실제 구매 클릭을 유도하는 리뷰/추천 글**을 작성하세요.
+
+    {seo_guide.SEO_HEADER_GUIDE}
 
     [상품 정보]
     - 상품명: {product_name}
@@ -250,20 +292,22 @@ def generate_shopping_connect_review(api_key, product_name, product_features, ta
 
     [작성 규칙 - 반드시 지킬 것]
     1. 문체: 실제 사용해 보거나 꼼꼼히 비교 분석해 본 친근한 블로거의 구어체('~해요', '~더라고요', '~추천해요')를 사용하세요.
-    2. 기호 금지: '#', '##', '**', '-' 같은 마크다운 기호를 절대 쓰지 마세요. 소제목은 '1. 소제목' 형태로 깔끔하게 적으세요.
+    2. 기호: 마크다운 제목 기호(#, ##, **)는 쓰지 마세요. 큰 소제목(H2)은 '■ '로 시작하고, 세부 소제목(H3)은 '▪ '로 시작하세요.
     3. 구성:
-       - 첫 줄: 검색 키워드('{product_name}')가 앞쪽에 들어간 클릭을 부르는 제목 1개
-       - 도입부: 이 제품이 필요한 일상 속 고민과 공감 스토리 (3~4줄)
-       - 본문 1: 핵심 장점 3가지 분석 (스펙 나열이 아닌 실생활 체감 혜택 위주, 중간에 [사진 첨부: 제품 이미지] 표시)
-       - 본문 2: 이런 분들께 특히 추천해요 & 구매 전 체크포인트 (솔직한 장단점 균형)
+       - 도입 2~3문장: 검색자의 궁금증을 첫 부분에서 바로 해결하도록 가장 필요한 결론부터
+       - '■ 핵심 장점 3가지' 아래 '▪ ' 세부 소제목으로 실생활 체감 혜택 위주로 설명(스펙 나열이 아닌) [사진 첨부: 제품 이미지]
+       - 표: 비교·정리에 필요할 때만 '| 항목 | 내용 |' 형식으로 쓰고 둘째 줄은 '| --- | --- |'로 구분하세요. 표의 숫자는 아래 상품 정보에 있는 것만 쓰세요.
+       - '■ 이런 분들께 추천해요'와 '■ 구매 전 체크포인트': 독자가 확인할 점을 '□ 내용' 형식으로 2~4개
+       - '■ 자주 묻는 질문' 아래 '▪ Q1. 질문'과 답변 형식으로 4~5개. 앞 본문과 상품 정보에 쓴 내용만으로 만드세요.
+       - '■ 참고한 공식 자료': 아래 상품 정보에 있는 내용만 적으세요. 없는 스펙·가격·인증·URL을 지어내지 마세요.
        - 마무리: 혜택가 및 상세 스펙 확인 유도 멘트
        - 맨 마지막 줄: #추천태그 10개 한 줄 정리
+    {seo_guide.SEO_SOURCE_RULE}
     """
     raw = ask_gemini(api_key, prompt).strip()
-    cleaned = raw.replace("**", "").replace("##", "").replace("###", "")
-    lines = cleaned.splitlines()
-    s_title = lines[0].replace("제목:", "").strip() if lines else f"{product_name} 실사용 장점 및 가성비 추천 정리"
-    s_body = "\n".join(lines[1:]).strip() if len(lines) > 1 else cleaned
+    parsed = seo_guide.parse_output(raw, default_title=f"{product_name} 실사용 장점 및 가성비 추천 정리")
+    s_title = parsed["title"] or f"{product_name} 실사용 장점 및 가성비 추천 정리"
+    s_body = parsed["body"].replace("**", "").replace("##", "").replace("###", "")
 
     link_block = f"\n\n👉 {product_name} 상세 스펙 및 할인가 확인하기\n{affiliate_link}\n" if affiliate_link else "\n\n👉 [여기에 네이버 쇼핑 커넥트 링크를 붙여넣으세요]\n"
     disclaimer = "\n이 포스팅은 네이버 쇼핑 커넥트 활동의 일환으로, 판매 발생 시 수수료를 제공받습니다."
@@ -276,7 +320,7 @@ def generate_shopping_connect_review(api_key, product_name, product_features, ta
     else:
         final_body = f"{s_body}{link_block}{disclaimer}"
 
-    return s_title, final_body
+    return s_title, final_body, parsed
 
 G_HOST = "news" + ".google.com"
 Y_HOST = "www" + ".yna.co.kr"
@@ -371,14 +415,28 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
     (여기는 Vrew AI 성우가 바로 읽을 수 있도록 괄호, 소제목, 기호 없이 순수 내레이션 대사만 5분 분량(약 2,300자) 구어체로 작성하세요.)
 
     ===BLOG_TITLE_START===
-    (여기는 검색 상위 노출에 가장 유리한 대표 블로그 제목 단 1개만 기호 없이 한 줄로 출력하세요.)
+    (여기는 검색 상위 노출에 가장 유리한 최종 추천 블로그 제목 단 1개만 기호 없이 한 줄로 출력하세요. 검색 키워드를 앞쪽에 넣고 35자 안, 날짜는 쓰지 마세요.)
 
     ===BLOG_POST_START===
-    (여기는 구글 블로거에 바로 올릴 수 있는 검색 상위노출(SEO) 최적화 블로그 본문입니다. 아래 형식을 반드시 지키세요.)
-    - **서론:** 독자의 공감을 이끌어내는 도입부
-    - **본론 (## 소제목 3~4개 구성):** 핵심 팩트 정리, 배경 및 원인, 전문가/대중 반응, 향후 전망을 가독성 좋게 문단으로 작성.
+    (여기는 구글 블로거에 바로 올릴 수 있는 SEO 최적화 블로그 본문입니다. 아래 지시서와 형식을 반드시 지키세요.)
+    {seo_guide.SEO_PRINCIPLES}
+
+    [SEO 메타 줄 - 본문 맨 앞에 아래 3줄을 한 줄씩 쓰고, 빈 줄 하나 뒤에 본문을 시작하세요. TITLE 줄은 위 ===BLOG_TITLE_START===에 쓴 제목이 최종 추천 제목이므로 여기서는 쓰지 않습니다]
+    SEO_TITLES: SEO 제목 후보 1 | SEO 제목 후보 2 | SEO 제목 후보 3
+    SEARCH_DESC: 검색 설명문 (150자 안, 글의 핵심 답을 담은 한두 문장)
+    KEYWORDS: 핵심 키워드1, 핵심 키워드2, 핵심 키워드3
+
+    [본문 형식]
+    - 도입부: 검색자의 궁금증을 첫 부분에서 해결하도록 핵심 결론부터 2~3문장.
+    - **본론 (## 소제목 3~4개 구성):** 핵심 팩트 정리, 배경 및 원인, 전문가/대중 반응, 향후 전망을 가독성 좋게 문단으로 작성. 필요하면 '### ' H3 소제목으로 세부 항목을 나누세요.
+    - 실제 사용 상황과 구체적인 사례는 아래 [참고 뉴스 자료]에 근거가 있을 때만 넣으세요(없으면 지어내지 마세요).
+    - 표: 비교·정리가 필요할 때만 '| 항목 | 내용 |' 형식으로 쓰고 둘째 줄은 '| --- | --- |'로 구분하세요. 표의 숫자는 자료에 있는 것만 쓰세요.
+    - 체크리스트: 독자가 확인할 점을 '- [ ] 내용' 형식으로 2~4개.
     - **결론 및 요약:** 핵심 3줄 요약 및 댓글 유도 멘트
+    - '## 자주 묻는 질문' 아래 '### Q1. 질문'과 답변 형식으로 4~5개. 앞 본문에 쓴 내용만으로 만드세요.
+    - '## 참고한 공식 자료': 아래 [참고 뉴스 자료]에 나온 자료만 적으세요. 없는 기관명·URL·통계는 지어내지 마세요.
     - **추천 해시태그 10개:** #키워드 형태로 맨 마지막 줄에 한 줄로 정리
+    {seo_guide.SEO_SOURCE_RULE}
 
     [참고 뉴스 자료]
     {news_context}
@@ -391,7 +449,9 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
         if "===BLOG_TITLE_START===" in rest:
             p2, rest2 = rest.split("===BLOG_TITLE_START===", 1)
             t_part, p3 = rest2.split("===BLOG_POST_START===", 1)
-            blog_title = t_part.strip().splitlines()[0].replace("#", "").replace("*", "").strip()
+            if t_part.strip():
+                blog_title = t_part.strip().splitlines()[0].replace("#", "").replace("*", "").strip()
+                blog_title = re.sub(r"^(?:TITLE|제목)\s*[:：]\s*", "", blog_title).strip() or blog_title
         else:
             p2, p3 = rest.split("===BLOG_POST_START===", 1)
         guide_part = p1.strip()
@@ -401,7 +461,14 @@ def generate_all_contents(api_key, category_name, keyword, news_context):
         pure_part = re.sub(r"\[.*?\]", "", full_text).strip()
         blog_part = full_text
 
-    return guide_part, pure_part, blog_title, blog_part
+    parsed = seo_guide.parse_output(blog_part, default_title=blog_title)
+    if parsed["title"]:
+        blog_title = parsed["title"].replace("#", "").replace("*", "").strip() or blog_title
+    blog_part = parsed["body"]
+    seo_meta = {**parsed, "title": blog_title}
+    seo_guide.print_seo_meta("블로그", seo_meta)
+
+    return guide_part, pure_part, blog_title, blog_part, seo_meta
 
 st.title("🎬 유튜브 & 블로그 핫이슈·쇼핑 커넥트 생성기")
 
@@ -595,10 +662,10 @@ with main_tab1:
             with st.spinner("유튜브 5분 대본과 블로그 포스팅을 동시에 작성 중..."):
                 try:
                     articles = fetch_keyword_articles(selected_keyword)
-                    guide, pure, b_title, blog = generate_all_contents(API_KEY, st.session_state.current_cat, selected_keyword, articles)
+                    guide, pure, b_title, blog, seo_meta = generate_all_contents(API_KEY, st.session_state.current_cat, selected_keyword, articles)
                     st.session_state.generated = {
                         "kw": selected_keyword, "guide": guide, "pure": pure,
-                        "b_title": b_title, "blog": blog, "articles": articles
+                        "b_title": b_title, "blog": blog, "articles": articles, "seo": seo_meta
                     }
                     st.session_state.naver_post = None
                 except Exception as e:
@@ -615,6 +682,7 @@ with main_tab1:
         ])
         with t1:
             st.subheader("🚀 구글 블로거 원클릭 자동 발행")
+            render_seo_meta(gen.get("seo"))
             edit_title = st.text_input("구글 블로거 제목:", value=gen["b_title"])
             edit_body = st.text_area("구글 블로거 본문:", value=gen["blog"], height=380)
             
@@ -634,17 +702,18 @@ with main_tab1:
             if st.button("🔄 네이버 블로그 전용 글 새로 생성하기", type="primary", use_container_width=True):
                 with st.spinner("네이버 블로그 스타일로 새롭게 작성 중..."):
                     try:
-                        n_title, n_body = rewrite_for_naver(
+                        n_title, n_body, n_seo = rewrite_for_naver(
                             API_KEY, gen["kw"], gen["articles"],
                             advisor_keywords=st.session_state.get("creator_advisor_keywords") or [],
                             trend_block=naver_trend.format_trend_block(load_search_trend((gen["kw"],), 90)) if naver_trend.is_configured() else "",
                         )
-                        st.session_state.naver_post = {"title": n_title, "body": n_body}
+                        st.session_state.naver_post = {"title": n_title, "body": n_body, "seo": n_seo}
                     except Exception as e:
                         st.error(f"변환 오류: {e}")
 
             if st.session_state.naver_post:
                 np_data = st.session_state.naver_post
+                render_seo_meta(np_data.get("seo"))
                 st.markdown("**📌 네이버 제목 (오른쪽 복사 아이콘 클릭)**")
                 st.code(np_data["title"], language=None)
                 st.markdown("**📝 네이버 본문 + 공정위 문구 + 태그 (오른쪽 복사 아이콘 클릭 후 바로 붙여넣기)**")
@@ -678,14 +747,15 @@ with main_tab2:
         else:
             with st.spinner("구매 전환율을 높이는 네이버 블로그 리뷰 작성 중..."):
                 try:
-                    r_title, r_body = generate_shopping_connect_review(API_KEY, sc_name, sc_feat, sc_target, sc_link)
-                    st.session_state.shop_review = {"title": r_title, "body": r_body, "name": sc_name}
+                    r_title, r_body, r_seo = generate_shopping_connect_review(API_KEY, sc_name, sc_feat, sc_target, sc_link)
+                    st.session_state.shop_review = {"title": r_title, "body": r_body, "name": sc_name, "seo": r_seo}
                 except Exception as e:
                     st.error(f"생성 오류: {e}")
 
     if st.session_state.shop_review:
         sr = st.session_state.shop_review
         st.divider()
+        render_seo_meta(sr.get("seo"))
         st.markdown("**📌 네이버 블로그 제목 (오른쪽 복사 아이콘 클릭)**")
         st.code(sr["title"], language=None)
         st.markdown("**📝 네이버 블로그 본문 + 상품 링크 + 공정위 문구 + 태그 (오른쪽 복사 아이콘 클릭)**")

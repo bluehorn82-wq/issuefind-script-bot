@@ -22,6 +22,7 @@
 - 모든 블로그 글 맨 위에 `images.py`가 무료 자료사진 1장을 넣는다. Secrets에 `PEXELS_API_KEY`가 있으면 Pexels, 없으면 위키미디어 공용 사진(CC0/퍼블릭 도메인/CC BY/CC BY-SA)만 출처와 함께 쓴다. 뉴스 사진이나 인물 사진은 쓰지 않는다.
 - 블로그 글은 발행 전에 `review.py`가 다른 AI로 검수한다(사용자 요청). `GROQ_API_KEY`가 있으면 Groq, 없으면 다른 Gemini 모델. 두 번 고쳐도 통과 못 하면 발행하지 않는다(경제 브리핑은 지적된 소식을 빼고 재검수하거나 다른 뉴스로 다시 써서 검수를 통과하면 발행하고, 그것도 안 되면 텔레그램으로 알린다). 검수를 끄거나 느슨하게 바꾸지 않는다.
 - 시험은 `economy_post.yml`, `life_post.yml`, `issue_noon_post.yml`, `naver_idea.yml`, `threads_post.yml`을 dry_run=true로 돌린다. `deal_post.yml`도 dry_run이 있다. `auto_post.yml`도 dry_run이 있지만 기본값이 꺼짐이라 그냥 실행하면 실제로 발행된다.
+- 글쓰기 프롬프트(`auto_blog.py`, `auto_life_blog.py`, `auto_economy_blog.py`, `auto_naver_idea.py`, `app.py`의 블로그·네이버 변환·쇼핑 리뷰 생성)에는 `seo_guide.py`의 구글 SEO 콘텐츠 작성 지시서(원칙 10개)가 들어간다. AI는 맨 앞에 `TITLE:`·`SEO_TITLES:`·`SEARCH_DESC:`·`KEYWORDS:` 4줄을 쓰고, `seo_guide.parse_output`이 이 줄을 본문에서 분리한다. Blogger 공개 글에는 본문(H2/H3·표·체크리스트·FAQ·참고 자료)만 HTML로 들어가고 메타 줄은 실행 로그에만 남는다. 네이버 초안은 `SEO 제목 3개/최종 추천 제목/검색 설명문/핵심 키워드/본문/FAQ/참고 자료`를 텔레그램 메시지로 보내고, `app.py` 화면에는 캡션으로 보여 준다.
 
 ## 진행 중 (2026-12-26)
 - **수익 연결 보류:** 사용자가 준비됐다고 직접 말하기 전에는 광고 코드, 알리·쿠팡 제휴 링크, 유료 기능을 어디에도 넣지 않는다. 키가 등록돼 있어도 마찬가지다. 아래 제휴 항목은 보류가 풀린 뒤의 계획이다.

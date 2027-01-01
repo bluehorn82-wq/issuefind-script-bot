@@ -5,6 +5,7 @@ from bs4 import BeautifulSoup
 from google import genai
 from chat_signals import fetch_signals, prompt_block
 import naver_trend
+import seo_guide
 
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CLIENT_ID = os.environ.get("BLOGGER_CLIENT_ID", "").strip()
@@ -119,15 +120,33 @@ def clean_and_format_post(content_text: str):
     raw_tags = re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", content_text)
     labels = build_labels(raw_tags)
 
+    lines = content_text.split("\n")
     lines_html = []
-    for line in content_text.split("\n"):
-        s = line.strip()
-        if not s or "추천 해시태그" in s or "해시태그 10개" in s:
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        i += 1
+        if not s or "추천 해시태그" in s or "해시태그 10개" in s or seo_guide.is_meta_leak_line(s):
+            continue
+        if seo_guide.is_table_row(s):
+            block = [s]
+            while i < len(lines) and seo_guide.is_table_row(lines[i].strip()):
+                block.append(lines[i].strip())
+                i += 1
+            lines_html.append(seo_guide.table_html(
+                block,
+                table_style="width:100%; border-collapse:collapse; font-size:15px; margin:16px 0; color:inherit;",
+                cell_style="padding:8px 10px; border:1px solid rgba(150,150,150,.45); text-align:left; vertical-align:top;",
+                head_style="padding:8px 10px; border:1px solid rgba(150,150,150,.45); text-align:left; font-weight:700; background:rgba(150,150,150,.12);",
+            ))
             continue
         if s.startswith("#") and not s.startswith("##"):
             continue
         s = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", s)
-        if s.startswith("### "):
+        check = seo_guide.parse_checklist(s)
+        if check:
+            lines_html.append(f"<p style='line-height:1.8; font-size:16px; margin-left:12px; margin-bottom:8px;'>{check[0]} {check[1]}</p>")
+        elif s.startswith("### "):
             lines_html.append(f"<h3 style='margin-top:26px; margin-bottom:10px; font-size:19px; font-weight:700;'>{s[4:].replace('#','').replace('*','').strip()}</h3>")
         elif s.startswith("## "):
             lines_html.append(f"<h2 style='margin-top:32px; margin-bottom:12px; font-size:22px; border-bottom:2px solid rgba(255,255,255,.25); padding-bottom:6px; font-weight:700;'>{s[3:].replace('#','').replace('*','').strip()}</h2>")
@@ -171,25 +190,34 @@ def main():
     soup = BeautifulSoup(r.text, "html.parser")
     articles = [f"- {i.find('title').get_text(strip=True)}" for i in soup.find_all("item")[:8] if i.find("title")]
 
+    default_title = f"{best_kw} 핵심 정리 및 최신 이슈 전망"
     blog_prompt = f"""
-    당신은 일 방문자 5만 명의 전문 파워블로거입니다.
+    {seo_guide.SEO_PRINCIPLES}
+
     '{best_kw}' 관련 아래 최신 뉴스를 바탕으로 구글 SEO 최적화 블로그 포스팅을 작성하세요.
-    반드시 첫 줄에는 'TITLE: 검색에 잘 걸리는 매력적인 제목' 형식으로 적고, 둘째 줄부터 본문을 작성하세요.
-    - 서론: 독자 공감 도입부
-    - 본론 (## 소제목 3~4개 구성): 핵심 팩트, 배경 및 원인, 시장/대중 반응, 향후 전망
-    - 결론 및 요약: 핵심 3줄 요약
-    - 맨 마지막 줄: #키워드 형태의 추천 해시태그 10개 한 줄 정리
+    {seo_guide.SEO_HEADER_GUIDE}
+
+    [본문 구성]
+    - 도입부: 검색자의 궁금증을 첫 부분에서 해결하도록 핵심 결론부터 2~3문장.
+    - 본문: '## ' H2 소제목 3~4개로 핵심 팩트, 배경 및 원인, 시장/대중 반응, 향후 전망을 쓰고, 필요하면 '### ' H3 소제목으로 세부 항목을 나누세요.
+    - 실제 사용 상황과 구체적인 사례: 아래 [참고 뉴스]에 근거가 있을 때만 넣으세요(근거가 없으면 지어내지 마세요).
+    - 표: 비교·정리가 필요할 때만 '| 항목 | 내용 |' 형식으로 쓰고 둘째 줄은 '| --- | --- |'로 구분하세요. 표의 숫자는 자료에 있는 것만 쓰세요.
+    - 체크리스트: 독자가 확인할 점을 '- [ ] 내용' 형식으로 2~4개.
+    - 결론 및 요약: 핵심 3줄 요약.
+    - '## 자주 묻는 질문' 아래 '### Q1. 질문'과 답변 형식으로 4~5개. 앞 본문에 쓴 내용만으로 만드세요.
+    - '## 참고한 공식 자료': 아래 [참고 뉴스]의 제목만 근거로 적으세요. 없는 기관명·URL·통계는 지어내지 마세요.
+    - 맨 마지막 줄: #키워드 형태의 추천 해시태그 10개 한 줄 정리.
+    {seo_guide.SEO_SOURCE_RULE}
 
     [참고 뉴스]
     {chr(10).join(articles)}{chat_tail}{trend_tail}
     """
     raw_post = ask_gemini(blog_prompt)
-    lines = raw_post.splitlines()
-    title = f"{best_kw} 핵심 정리 및 최신 이슈 전망"
-    body = raw_post
-    if lines and lines[0].upper().startswith("TITLE:"):
-        title = lines[0].split(":", 1)[1].replace("#", "").replace("*", "").strip()
-        body = "\n".join(lines[1:]).strip()
+    parsed = seo_guide.parse_output(raw_post, default_title=default_title)
+    seo_guide.print_seo_meta("핫이슈", parsed)
+    title = parsed["title"] or default_title
+    title = title.replace("#", "").replace("*", "").strip()
+    body = parsed["body"]
 
     from review import review
     title, body = review(title, body, f"오늘: {kst_now.year}년 {kst_now.month}월 {kst_now.day}일\n" + "\n".join(articles),
@@ -200,7 +228,8 @@ def main():
     from images import image_html
     html_body = image_html(title) + html_body
     if os.environ.get("DRY_RUN", "").lower() in ("1", "true"):
-        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{body}\n===== 끝 =====", flush=True)
+        meta_txt = "".join(f"[{line}]\n" for line in seo_guide.format_meta_lines(parsed))
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}{body}\n===== 끝 =====", flush=True)
         return
     api_host = "www" + ".googleapis.com"
     post_url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts/"
