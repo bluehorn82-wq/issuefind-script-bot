@@ -23,7 +23,8 @@ MODES = {
     경제, 물가, 날씨는 다른 시간에 다루므로 제외하세요. 연예인의 사생활, 열애와 결별, 건강 문제, 소문, 논란도 제외하세요.""",
               "style": "화제의 소식을 처음 듣는 사람도 이해하기 쉽게 정리한 블로그 글"},
 }
-M = MODES[os.environ.get("MODE", "").strip() or "life"]
+MODE = os.environ.get("MODE", "").strip() or "life"
+M = MODES[MODE]
 LABEL, MARK = M["label"], M["mark"]
 # 이미 벌어진 일, 휴일 풍경, 사건 기사는 생활에 쓸모가 적어 제목으로 거른다
 SKIP = re.compile(r"발길|한산|북적|꽁꽁|나들이객|풍경|인산인해|사고|숨져|숨진|사망|경찰|검찰|혐의|구속|화재|피해 속출|포토|부고|\[인사\]|주요 ?뉴스|주요 ?일정")
@@ -140,6 +141,10 @@ def compose(prompt: str, source: str, title: str):
     return title, re.sub(r"(?m)^\s*## [^\n]*\n(?=\s*(?:## |#[^#\s]|\Z))", "", "\n".join(kept)), parsed
 
 def main():
+    if MODE == "issue":
+        # 예약이 꺼져 있는 issue_noon_post.yml을 영문 블로그 전용 창구로 쓴다 (한국어 발행 무영향)
+        import auto_en_blog
+        return auto_en_blog.main()
     now = datetime.now(KST)
     token, titles, used = None, [], ""
     if not DRY_RUN:
@@ -228,6 +233,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        if not DRY_RUN:
+        if MODE != "issue" and not DRY_RUN:  # issue 모드는 auto_en_blog가 자기 이름으로 알림
             send_telegram(f"⚠️ [{LABEL} 글 발행 실패]\n{str(e)[:300]}")
         raise
