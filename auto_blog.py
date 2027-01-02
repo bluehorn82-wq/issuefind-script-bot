@@ -225,11 +225,12 @@ def main():
     if len(body) < 300:
         raise RuntimeError("검수 뒤 남은 내용이 부족합니다.")
     html_body, labels = clean_and_format_post(body)
-    from images import image_html
-    html_body = image_html(title) + html_body
+    from images import image_html_list, place_images
+    figs = image_html_list(title, count=3)
+    html_body = place_images(html_body, figs)
     if os.environ.get("DRY_RUN", "").lower() in ("1", "true"):
         meta_txt = "".join(f"[{line}]\n" for line in seo_guide.format_meta_lines(parsed))
-        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}{body}\n===== 끝 =====", flush=True)
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}{body}\n사진: {' / '.join(figs) or '없음'}\n===== 끝 =====", flush=True)
         return
     api_host = "www" + ".googleapis.com"
     post_url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts/"

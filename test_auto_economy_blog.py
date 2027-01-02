@@ -93,7 +93,7 @@ class TestEconomyFallback(unittest.TestCase):
             fetch_news=mock.Mock(side_effect=lambda now: [dict(n) for n in NEWS]),
             fetch_signals=mock.Mock(return_value=None),
             prompt_block=mock.Mock(return_value=""),
-            image_html=mock.Mock(return_value=""),
+            image_html_list=mock.Mock(return_value=[]),
             build_labels=mock.Mock(side_effect=lambda labs: labs),
             send_telegram=mock.Mock(side_effect=lambda msg: self.telegram.append(msg)),
         )

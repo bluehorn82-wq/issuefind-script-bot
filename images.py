@@ -1,5 +1,8 @@
-"""글에 어울리는 무료 자료사진 1장. PEXELS_API_KEY가 있으면 Pexels, 없으면 위키미디어 공용에서 상업적으로 쓸 수 있는 사진(CC0, 퍼블릭 도메인, CC BY, CC BY-SA)만 출처를 적고 쓴다.
-실패하거나 알맞은 사진이 없으면 빈 문자열을 돌려줘 글은 사진 없이 발행된다."""
+"""글에 어울리는 무료 자료사진 2~3장. PEXELS_API_KEY가 있으면 Pexels, 없으면 위키미디어 공용에서 상업적으로 쓸 수 있는 사진(CC0, 퍼블릭 도메인, CC BY, CC BY-SA)만 출처를 적고 쓴다.
+첫 검색어로 사진이 모자라면 보조 검색어(관련어·일반어)로 더 찾고, 그래도 부족하면 있는 만큼만 쓴다.
+실패하거나 알맞은 사진이 없으면 빈 목록/빈 문자열을 돌려줘 글은 사진 없이(또는 적은 사진으로) 발행된다.
+1번 사진은 글 맨 위(대표), 2번째부터는 H2 섹션 사이에 고르게 나눠 넣는다(place_images).
+"""
 import html, json, os, re, time
 import requests
 from google import genai
@@ -9,6 +12,9 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 PEXELS_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 UA = {"User-Agent": "issuefind-blog/1.0 (https://github.com/bluehorn82-wq/issuefind-script-bot)"}
+DEFAULT_COUNT = 3
+# 첫 검색어로 사진이 모자랄 때 마지막으로 시도하는 일반어(주제와 너무 먼 사진은 AI 확인에서 걸러짐)
+GENERIC_FALLBACK_QUERIES = ("Korea", "Seoul", "city", "landscape", "food", "nature")
 
 def _ask(parts) -> str:
     client = genai.Client(api_key=GEMINI_KEY)
@@ -38,7 +44,8 @@ def _pexels(q: str) -> list:
     r = requests.get("https://api.pexels.com/v1/search", params={"query": q, "per_page": 8, "orientation": "landscape"},
                      headers={"Authorization": PEXELS_KEY}, timeout=15)
     r.raise_for_status()
-    return [{"url": p["src"]["large"], "page": p["url"], "by": p["photographer"], "site": "Pexels", "lic": "", "lic_url": "", "check": p["src"]["medium"]} for p in r.json()["photos"]]
+    return [{"url": p["src"]["large"], "page": p["url"], "by": p["photographer"], "site": "Pexels", "lic": "", "lic_url": "",
+             "check": p["src"]["medium"], "title": p.get("alt") or f"pexels-{p.get('id', '')}"} for p in r.json()["photos"]]
 
 def _commons(q: str) -> list:
     """위키미디어 공용 공식 API. 출처만 밝히면 상업적으로 쓸 수 있는 사진만 남긴다."""
@@ -67,7 +74,8 @@ def _commons(q: str) -> list:
             continue
         by = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", meta.get("Artist", "")))).strip()[:60]
         out.append({"url": info.get("thumburl") or info["url"], "check": info.get("thumburl") or info["url"], "page": info["descriptionurl"],
-                    "by": by or "작가 미상", "site": "Wikimedia Commons", "lic": lic, "lic_url": meta.get("LicenseUrl", "")})
+                    "by": by or "작가 미상", "site": "Wikimedia Commons", "lic": lic, "lic_url": meta.get("LicenseUrl", ""),
+                    "title": page.get("title", "")})
     return out
 
 def _suitable(p: dict, title: str) -> str:
@@ -86,20 +94,70 @@ def _suitable(p: dict, title: str) -> str:
                 "NO인 경우: 소재가 전혀 다름, 얼굴이 크고 뚜렷한 사람, 특정 회사 로고나 선수·팀 이름이 크게 보임, 워터마크, 심하게 흐림, 불쾌한 장면"])
     return "" if ans.upper().startswith("YES") else (ans[:80] or "AI 응답 없음")
 
-def image_html(title: str, used: str = "") -> str:
-    """used: 최근 글 본문. 이미 쓴 사진은 피한다."""
+def _dedup_keys(p: dict) -> set:
+    """같은 사진(같은 URL·파일명·제목·미리보기)을 두 번 고르지 않기 위한 키"""
+    keys = set()
+    for k in ("url", "check", "page", "title"):
+        v = re.sub(r"\s+", " ", str(p.get(k) or "")).strip().lower()
+        if v:
+            keys.add(f"{k}:{v}")
+    return keys
+
+def _fallback_queries(queries: list, extra=None) -> list:
+    """첫 검색어들로 사진이 모자랄 때 이어서 찾을 보조 검색어.
+    호출자가 넘긴 관련어(extra) → AI 검색어를 낱말로 나눈 것 → 일반어 순서. 원래 검색어는 뺀다."""
+    primary = {q.strip().lower() for q in queries if str(q).strip()}
+    out, seen = [], set(primary)
+    def add(q):
+        q = re.sub(r"\s+", " ", str(q or "")).strip()[:40]
+        if q and q.lower() not in seen:
+            seen.add(q.lower())
+            out.append(q)
+    for q in (extra or []):
+        add(q)
+    for q in queries:
+        for w in re.findall(r"[A-Za-z가-힣]{2,}", q):
+            add(w)
+    for q in GENERIC_FALLBACK_QUERIES:
+        add(q)
+    return out[:8]
+
+def find_images(title: str, used: str = "", count: int = DEFAULT_COUNT, fallback_queries=None) -> list:
+    """서로 다른 자료사진을 최대 count장 찾는다. used: 최근 글 본문(이미 쓴 사진은 피함).
+    첫 검색어에서 모자라면 보조 검색어로 넘어가고, 1장도 못 찾으면 빈 목록."""
+    if count < 1:
+        return []
     try:
-        checked = 0
-        for q in _queries(title):
+        queries = _queries(title)
+    except Exception as e:
+        print(f"[사진 검색어 실패] {str(e)[:120]}", flush=True)
+        return []
+    if not queries:
+        return []
+    seen, picked, checked = set(), [], 0
+    max_checks = max(10, count * 5)
+    phases = [("기본", queries), ("보조", _fallback_queries(queries, fallback_queries))]
+    for phase, qs in phases:
+        if len(picked) >= count:
+            break
+        for q in qs:
+            if len(picked) >= count or checked >= max_checks:
+                break
             try:
                 found = _pexels(q) if PEXELS_KEY else _commons(q)
             except Exception as e:
                 print(f"[사진 검색 실패] {q}: {str(e)[:120]}", flush=True)
                 continue
-            print(f"[사진 검색] {q}: {len(found)}장", flush=True)
-            for p in found[:6]:
-                if not p["url"].startswith("https://") or p["url"] in used or html.escape(p["url"], quote=True) in used:
+            print(f"[사진 검색{'·' + phase if phase == '보조' else ''}] {q}: {len(found)}장", flush=True)
+            for p in found[:8]:
+                if len(picked) >= count or checked >= max_checks:
+                    break
+                keys = _dedup_keys(p)
+                if not str(p.get("url", "")).startswith("https://") or keys & seen:
                     continue
+                if p["url"] in used or html.escape(p["url"], quote=True) in used:
+                    continue
+                seen |= keys
                 checked += 1
                 try:
                     problem = _suitable(p, title)
@@ -109,13 +167,67 @@ def image_html(title: str, used: str = "") -> str:
                 if problem:
                     print(f"[사진 제외] {problem}", flush=True)
                 else:
-                    e = lambda t: html.escape(str(t), quote=True)
-                    license_txt = "" if not p["lic"] else f" · <a href='{e(p['lic_url'])}' target='_blank' rel='noopener noreferrer'>{e(p['lic'])}</a>" if p["lic_url"].startswith("https://") else f" · {e(p['lic'])}"
-                    print(f"[사진 선택] {p['page']}", flush=True)
-                    return (f"<div style='margin:0 0 20px 0; text-align:center;'><img src='{e(p['url'])}' alt='{e(title)} 자료사진' style='max-width:100%; height:auto; border-radius:8px;'/>"
-                            f"<p style='font-size:12px; color:#aaaaaa; margin-top:6px;'>자료사진 · {e(p['by'])} / <a href='{e(p['page'])}' target='_blank' rel='noopener noreferrer'>{e(p['site'])}</a>{license_txt}</p></div>")
-                if checked >= 10:
-                    return ""
+                    print(f"[사진 선택 {len(picked) + 1}/{count}] {p['page']}", flush=True)
+                    picked.append(p)
+        if len(picked) < count and phase == "기본":
+            print(f"[사진 보조 검색] 기본 검색어로 {len(picked)}장뿐이라 보조 검색어로 더 찾습니다.", flush=True)
+    return picked
+
+def _figure_html(p: dict, title: str, lang: str = "ko") -> str:
+    e = lambda t: html.escape(str(t), quote=True)
+    en = (lang or "ko").lower().startswith("en")
+    alt = f"{title} photo" if en else f"{title} 자료사진"
+    label = "Photo" if en else "자료사진"
+    license_txt = "" if not p["lic"] else f" · <a href='{e(p['lic_url'])}' target='_blank' rel='noopener noreferrer'>{e(p['lic'])}</a>" if str(p["lic_url"]).startswith("https://") else f" · {e(p['lic'])}"
+    return (f"<div style='margin:0 0 20px 0; text-align:center;'><img src='{e(p['url'])}' alt='{e(alt)}' style='max-width:100%; height:auto; border-radius:8px;'/>"
+            f"<p style='font-size:12px; color:#aaaaaa; margin-top:6px;'>{label} · {e(p['by'])} / <a href='{e(p['page'])}' target='_blank' rel='noopener noreferrer'>{e(p['site'])}</a>{license_txt}</p></div>")
+
+def image_html_list(title: str, used: str = "", count: int = DEFAULT_COUNT, lang: str = "ko", fallback_queries=None) -> list:
+    """서로 다른 자료사진 HTML 목록(최대 count장). 찾은 만큼만 돌려주고, 없으면 []."""
+    try:
+        picks = find_images(title, used, count=count, fallback_queries=fallback_queries)
     except Exception as e:
         print(f"[사진 실패] {str(e)[:150]}", flush=True)
-    return ""
+        picks = []
+    return [_figure_html(p, title, lang) for p in picks]
+
+def image_html(title: str, used: str = "") -> str:
+    """예전 호환: 자료사진 1장 HTML(없으면 빈 문자열)."""
+    figs = image_html_list(title, used, count=1)
+    return figs[0] if figs else ""
+
+def insert_between_headings(html_body: str, figures: list) -> str:
+    """H2 섹션 사이(앞 섹션 끝·다음 H2 앞)에 figures를 서로 겹치지 않게 고르게 꽂는다.
+    도입부(첫 H2 앞)에는 넣지 않는다. H2 경계가 모자라면 남는 그림은 맨 끝에 붙인다."""
+    figs = [f for f in (figures or []) if f]
+    if not figs:
+        return html_body
+    if not html_body:
+        return "".join(figs)
+    starts = [m.start() for m in re.finditer(r"<h2\b", html_body)]
+    gaps = starts[1:]  # H2 경계. H2가 1개 이하면 경계 없음
+    if not gaps:
+        return html_body + "".join(figs)
+    n, k = len(gaps), len(figs)
+    if k >= n:
+        chosen = list(range(n))
+    else:
+        chosen = sorted(set(min(n - 1, int(round((i + 1) * n / (k + 1)))) for i in range(k)))
+        if len(chosen) < k:
+            chosen = [int(i * n / k) for i in range(k)]
+    placement = [(gaps[idx], figs[i]) for i, idx in enumerate(chosen)]
+    out, last = [], 0
+    for pos, fig in placement:
+        out.append(html_body[last:pos])
+        out.append(fig)
+        last = pos
+    out.append(html_body[last:])
+    out.append("".join(figs[len(chosen):]))
+    return "".join(out)
+
+def place_images(html_body: str, figures: list) -> str:
+    """figures[0]은 글 맨 위(대표), 나머지는 H2 섹션 사이에 분산 삽입한 본문 전체 HTML."""
+    figs = [f for f in (figures or []) if f]
+    if not figs:
+        return html_body
+    return figs[0] + insert_between_headings(html_body, figs[1:])

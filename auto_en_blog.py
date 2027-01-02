@@ -15,7 +15,7 @@ import requests
 from bs4 import BeautifulSoup
 from auto_blog import BLOG_ID, HEADERS, ask_gemini, build_labels, get_access_token, send_telegram
 from auto_economy_blog import API, DRY_RUN, KST, body_html, unknown_numbers
-from images import image_html
+from images import image_html_list, place_images
 from review import review
 import seo_guide
 
@@ -452,12 +452,12 @@ def _main():
     seo_meta["title"] = title
     links = "".join(f"<li><a href='{html.escape(a['url'], quote=True)}' target='_blank' rel='noopener noreferrer'>"
                     f"{html.escape(a['title'])} ({html.escape(a['source'])})</a></li>" for a in chosen)
-    photo = image_html(title, "")
-    content = photo + body_html(text, []) + f"<p style='font-size:14px; margin-top:28px;'><b>Sources</b></p><ul style='font-size:14px;'>{links}</ul>"
+    figs = image_html_list(title, "", count=3, lang="en", fallback_queries=list(topic.get("keywords") or []))
+    content = place_images(body_html(text, []), figs) + f"<p style='font-size:14px; margin-top:28px;'><b>Sources</b></p><ul style='font-size:14px;'>{links}</ul>"
     labels = build_labels([LABEL, topic["mark"]] + re.findall(r"#([A-Za-z0-9_]{1,20})", text))
     if DRY_RUN:
         meta_txt = "".join(f"[{line}]\n" for line in seo_guide.format_meta_lines(seo_meta))
-        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}라벨: {labels}\n{text}\n사진: {photo or '없음'}\n참고: {[a['url'] for a in chosen]}\n===== 끝 =====", flush=True)
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}라벨: {labels}\n{text}\n사진: {len(figs)}장 {' / '.join(figs) or '없음'}\n참고: {[a['url'] for a in chosen]}\n===== 끝 =====", flush=True)
         return
     payload = {"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": content}
     for lab in (labels, [LABEL, topic["mark"]]):

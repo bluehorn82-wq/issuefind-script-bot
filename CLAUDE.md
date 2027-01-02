@@ -22,7 +22,7 @@
 - 핫딜 출처는 클리앙 알뜰구매. 2026-12-26 이전에는 선택자가 틀려 구글 뉴스 제목만 쓰이고 있었다.
 - 핫딜은 `history/deals.json`에 있는 최근 6회 상품을 제외한다. 사용자가 핫딜 전용 블로그를 새로 만들면 Secrets에 `DEAL_BLOG_ID`를 넣어 그 블로그에 발행한다. `BLOGGER_BLOG_ID`(지금 블로그)를 쓰지 않는다.
 - 경제 브리핑과 네이버 초안은 `unknown_numbers`로 자료에 없는 숫자를 걸러낸다.
-- 모든 블로그 글 맨 위에 `images.py`가 무료 자료사진 1장을 넣는다. Secrets에 `PEXELS_API_KEY`가 있으면 Pexels, 없으면 위키미디어 공용 사진(CC0/퍼블릭 도메인/CC BY/CC BY-SA)만 출처와 함께 쓴다. 뉴스 사진이나 인물 사진은 쓰지 않는다.
+- 모든 블로그 글에 `images.py`가 무료 자료사진 2~3장을 넣는다(서로 다른 사진만, 중복 제외). 1번은 글 맨 위 대표, 2번째부터는 H2 섹션 사이에 고르게 분산한다. 첫 검색어로 모자라면 보조 검색어(관련어·일반어)로 더 찾고, 그래도 모자라면 있는 만큼만 넣는다(0장이어도 발행됨). Secrets에 `PEXELS_API_KEY`가 있으면 Pexels, 없으면 위키미디어 공용 사진(CC0/퍼블릭 도메인/CC BY/CC BY-SA)만 출처와 함께 쓴다. 영문 글은 영문 캡션(`Photo`). 뉴스 사진이나 인물 사진은 쓰지 않는다.
 - 블로그 글은 발행 전에 `review.py`가 다른 AI로 검수한다(사용자 요청). `GROQ_API_KEY`가 있으면 Groq, 없으면 다른 Gemini 모델. 두 번 고쳐도 통과 못 하면 발행하지 않는다(경제 브리핑은 지적된 소식을 빼고 재검수하거나 다른 뉴스로 다시 써서 검수를 통과하면 발행하고, 그것도 안 되면 텔레그램으로 알린다). 검수를 끄거나 느슨하게 바꾸지 않는다.
 - 시험은 `economy_post.yml`, `life_post.yml`, `issue_noon_post.yml`, `naver_idea.yml`, `threads_post.yml`을 dry_run=true로 돌린다. `deal_post.yml`도 dry_run이 있다. `auto_post.yml`도 dry_run이 있지만 기본값이 꺼짐이라 그냥 실행하면 실제로 발행된다.
 - 글쓰기 프롬프트(`auto_blog.py`, `auto_life_blog.py`, `auto_economy_blog.py`, `auto_naver_idea.py`, `app.py`의 블로그·네이버 변환·쇼핑 리뷰 생성)에는 `seo_guide.py`의 구글 SEO 콘텐츠 작성 지시서(원칙 10개)가 들어간다. AI는 맨 앞에 `TITLE:`·`SEO_TITLES:`·`SEARCH_DESC:`·`KEYWORDS:` 4줄을 쓰고, `seo_guide.parse_output`이 이 줄을 본문에서 분리한다. Blogger 공개 글에는 본문(H2/H3·표·체크리스트·FAQ·참고 자료)만 HTML로 들어가고 메타 줄은 실행 로그에만 남는다. 네이버 초안은 `SEO 제목 3개/최종 추천 제목/검색 설명문/핵심 키워드/본문/FAQ/참고 자료`를 텔레그램 메시지로 보내고, `app.py` 화면에는 캡션으로 보여 준다.
