@@ -18,6 +18,7 @@ from auto_economy_blog import API, DRY_RUN, KST, body_html, unknown_numbers
 from images import image_html_list, place_images
 from review import review
 import seo_guide
+import internal_links
 
 LABEL = "English"
 MARK_TRAVEL = "Korea Guide"
@@ -282,8 +283,9 @@ def build_prompt(topic: dict, articles: list, source: str, now: datetime) -> str
     Section label: {topic['mark']}
 
     {seo_guide.SEO_HEADER_GUIDE}
+    {seo_guide.TITLE_RULES_EN}
     Write these four header lines in English in exactly this format:
-    TITLE: final recommended English title (put the main search keyword near the front, under 60 characters, no date)
+    TITLE: final recommended English title (main search keyword near the front, under 60 characters, no date; write a question, how-to or benefit long-tail title, not a news-headline summary)
     SEO_TITLES: option 1 | option 2 | option 3
     SEARCH_DESC: English meta description under 155 characters
     KEYWORDS: keyword1, keyword2, keyword3
@@ -453,11 +455,14 @@ def _main():
     links = "".join(f"<li><a href='{html.escape(a['url'], quote=True)}' target='_blank' rel='noopener noreferrer'>"
                     f"{html.escape(a['title'])} ({html.escape(a['source'])})</a></li>" for a in chosen)
     figs = image_html_list(title, "", count=3, lang="en", fallback_queries=list(topic.get("keywords") or []))
-    content = place_images(body_html(text, []), figs) + f"<p style='font-size:14px; margin-top:28px;'><b>Sources</b></p><ul style='font-size:14px;'>{links}</ul>"
     labels = build_labels([LABEL, topic["mark"]] + re.findall(r"#([A-Za-z0-9_]{1,20})", text))
+    related_html = internal_links.related_links_html(title, current_labels=labels, lang="en")
+    content = (place_images(body_html(text, []), figs)
+               + f"<p style='font-size:14px; margin-top:28px;'><b>Sources</b></p><ul style='font-size:14px;'>{links}</ul>"
+               + related_html)
     if DRY_RUN:
         meta_txt = "".join(f"[{line}]\n" for line in seo_guide.format_meta_lines(seo_meta))
-        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}라벨: {labels}\n{text}\n사진: {len(figs)}장 {' / '.join(figs) or '없음'}\n참고: {[a['url'] for a in chosen]}\n===== 끝 =====", flush=True)
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}라벨: {labels}\n{text}\n사진: {len(figs)}장 {' / '.join(figs) or '없음'}\n참고: {[a['url'] for a in chosen]}\n내부링크: {related_html or '없음'}\n===== 끝 =====", flush=True)
         return
     payload = {"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": content}
     for lab in (labels, [LABEL, topic["mark"]]):

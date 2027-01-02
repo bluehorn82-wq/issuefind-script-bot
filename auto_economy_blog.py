@@ -9,6 +9,7 @@ from images import image_html_list, insert_between_headings
 from auto_blog import BLOG_ID, HEADERS, ask_gemini, build_labels, get_access_token, send_telegram
 from chat_signals import fetch_signals, prompt_block
 import seo_guide
+import internal_links
 
 KST = timezone(timedelta(hours=9))
 DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
@@ -389,17 +390,19 @@ def main():
         raise RuntimeError("검수 뒤 남은 내용이 부족합니다.")
 
     figs = image_html_list(title.split("]", 1)[-1].strip(), count=3)
+    labels = build_labels(["경제브리핑"] + re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", text))
+    related_html = internal_links.related_links_html(title, current_labels=labels, lang="ko")
     content = figs[0] if figs else ""
     if market:
         content += f"<h2 style='font-size:21px; border-left:4px solid #60a5fa; padding-left:10px;'>{MARKER}</h2>{market_html(market)}<p style='font-size:13px; color:#aaaaaa;'>전 거래일 대비이며, 항목마다 적힌 날짜 기준입니다. 환율은 조회 시점의 시장 시세로 은행 고시 환율과 다를 수 있습니다.</p>"
     content += insert_between_headings(body_html(text, news_used), figs[1:])
     content += "<p style='font-size:13px; color:#aaaaaa; margin-top:28px;'>이 글은 공개된 뉴스와 시세를 정리한 것으로, 투자 권유가 아닙니다.</p>"
-    labels = build_labels(["경제브리핑"] + re.findall(r"#([가-힣a-zA-Z0-9_]{1,20})", text))
+    content += related_html
     seo_guide.print_seo_meta("경제", LAST_SEO_META)
 
     if DRY_RUN:
         meta_txt = "".join(f"[{line}]\n" for line in seo_guide.format_meta_lines(LAST_SEO_META))
-        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}검수 경로: {fallback_note or '정상'}\n라벨: {labels}\n사진: {len(figs)}장 {' / '.join(figs) or '없음'}\n{BeautifulSoup(content, 'html.parser').get_text(chr(10))}", flush=True)
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}검수 경로: {fallback_note or '정상'}\n라벨: {labels}\n사진: {len(figs)}장 {' / '.join(figs) or '없음'}\n내부링크: {related_html or '없음'}\n{BeautifulSoup(content, 'html.parser').get_text(chr(10))}", flush=True)
         return
 
     payload = {"kind": "blogger#post", "blog": {"id": BLOG_ID}, "title": title, "content": content, "labels": labels}

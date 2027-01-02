@@ -35,8 +35,26 @@ SEO_TITLES: SEO 제목 후보 1 | SEO 제목 후보 2 | SEO 제목 후보 3
 SEARCH_DESC: 검색 설명문 (150자 안, 글의 핵심 답을 담은 한두 문장)
 KEYWORDS: 핵심 키워드1, 핵심 키워드2, 핵심 키워드3"""
 
+# 제목 작성 규칙 (국문) — 뉴스 요약형 대신 검색 의도에 직격하는 해결형·질문형·혜택형 롱테일 제목
+TITLE_RULES_KO = """[제목 작성 규칙 - 검색 의도에 직격하는 질문형·해결형·혜택형 제목]
+- 뉴스 제목을 그대로 줄인 요약형 제목(예: "전국 휘발유 1800원대 육박", "코스피 3,000 돌파")은 쓰지 않는다.
+- 독자가 검색창에 실제로 입력할 말(대상 + 무엇/얼마/언제/어떻게/방법/기준/신청/기한/비교/혜택)을 제목 앞쪽에 넣는다.
+- 다음 셋 중 하나의 형태로 쓴다: 질문형("휘발유값 왜 오르나? 얼마까지 오르나"), 해결형("휘발유값 상승, 절약 방법과 알뜰주유소 찾는 법"), 혜택형("새해 혼인신고 지원금 100만원, 대상과 신청 방법"). 위 예시는 형태를 보여 주는 예일 뿐이며 사실과 숫자를 베끼지 않는다.
+- 제목만 읽어도 나에게 해당되는지, 무엇을 얻을 수 있는지가 보이게 쓰고, 핵심 검색어를 앞쪽에 둔 35자 안의 제목으로 쓴다.
+- 과장·낚시 금지: 자료에 없는 숫자·기한·혜택·방법을 쓰지 않고, 최상급("최초·최고·완벽")이나 보장("무조건·확정") 같은 단정 표현을 쓰지 않는다.
+- TITLE과 SEO_TITLES 3개 모두 이 규칙으로 쓰고, 세 후보는 질문형·해결형·혜택형처럼 서로 다른 검색 의도를 겨냥한다."""
+
+# 제목 작성 규칙 (영문)
+TITLE_RULES_EN = """[Title rules - search-intent long-tail titles in question, how-to or benefit form]
+- Do NOT write a news-headline summary title (e.g. "Korea Exports Hit Record", "Seoul Prices Rise").
+- Put what the reader actually types into Google near the front: the topic plus how/why/what/price/when/steps/eligibility/benefit.
+- Use one of these three forms: question ("Is ... worth it?", "...: What to Know"), how-to ("...: How to ..., Steps and Tips"), benefit ("...: Who Qualifies and How to Apply"). The examples show the form only; never copy their facts or numbers.
+- The title alone should tell the reader whether it applies to them and what they will get; keep the main search keyword near the front, under 60 characters.
+- No exaggeration or clickbait: never put numbers, dates, benefits or steps that are not in the source material in the title, and avoid superlatives ("best", "first ever", "perfect") and guarantees ("guaranteed", "confirmed").
+- Write TITLE and all three SEO_TITLES with these rules, with each option aimed at a different search intent (question / how-to / benefit)."""
+
 SEO_HEADER_GUIDE = """[SEO 메타 줄 - 본문 맨 앞에 정확히 이 4줄을 한 줄씩 쓰고, 빈 줄 하나 뒤에 본문을 시작하세요. 이 4줄은 본문에 다시 쓰지 마세요]
-""" + SEO_OUTPUT_FIELDS
+""" + SEO_OUTPUT_FIELDS + "\n\n" + TITLE_RULES_KO
 
 SEO_SOURCE_RULE = """[사실·출처 규칙]
 - 위에 제공된 자료에 있는 사실과 숫자만 쓰고, 확인되지 않은 내용은 추측하거나 지어내지 않는다.
@@ -186,6 +204,11 @@ def parse_output(raw: str, default_title: str = "") -> dict:
     meta["body"] = body
     meta["has_seo_meta"] = bool(meta["seo_titles"] or meta["description"] or meta["keywords"])
     return meta
+
+
+def title_rules(lang: str = "ko") -> str:
+    """언어별 제목 작성 규칙(ko/en)."""
+    return TITLE_RULES_EN if str(lang or "").lower().startswith("en") else TITLE_RULES_KO
 
 
 def format_meta_lines(parsed: dict) -> list:

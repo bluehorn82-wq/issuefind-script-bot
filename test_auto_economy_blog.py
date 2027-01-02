@@ -116,6 +116,11 @@ class TestEconomyFallback(unittest.TestCase):
         p3.start()
         self.addCleanup(p3.stop)
 
+        # 내부 링크는 공개 피드를 읽으므로 단위 테스트에서는 네트워크를 타지 않게 막는다
+        p4 = mock.patch.object(m.internal_links, "related_links_html", return_value="")
+        p4.start()
+        self.addCleanup(p4.stop)
+
     def test_normal_pass(self):
         def fake_review(title, text, source, note=""):
             self.review_calls.append((title, text, source))

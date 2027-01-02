@@ -6,6 +6,7 @@ from google import genai
 from chat_signals import fetch_signals, prompt_block
 import naver_trend
 import seo_guide
+import internal_links
 
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CLIENT_ID = os.environ.get("BLOGGER_CLIENT_ID", "").strip()
@@ -228,9 +229,11 @@ def main():
     from images import image_html_list, place_images
     figs = image_html_list(title, count=3)
     html_body = place_images(html_body, figs)
+    related_html = internal_links.related_links_html(title, current_labels=labels)
+    html_body += related_html
     if os.environ.get("DRY_RUN", "").lower() in ("1", "true"):
         meta_txt = "".join(f"[{line}]\n" for line in seo_guide.format_meta_lines(parsed))
-        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}{body}\n사진: {' / '.join(figs) or '없음'}\n===== 끝 =====", flush=True)
+        print(f"===== 시험 실행 (발행 안 함) =====\n제목: {title}\n{meta_txt}{body}\n사진: {' / '.join(figs) or '없음'}\n내부링크: {related_html or '없음'}\n===== 끝 =====", flush=True)
         return
     api_host = "www" + ".googleapis.com"
     post_url = f"https://{api_host}/blogger/v3/blogs/{BLOG_ID}/posts/"
