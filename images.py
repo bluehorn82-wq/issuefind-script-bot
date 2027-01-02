@@ -78,6 +78,10 @@ def _commons(q: str) -> list:
                     "title": page.get("title", "")})
     return out
 
+def _is_yes(ans: str) -> bool:
+    """AI 확인 응답이 YES인지. '**YES**'처럼 마크다운 기호가 붙어도 YES로 본다."""
+    return re.sub(r"^[\s*_`\"']+", "", str(ans or "")).upper().startswith("YES")
+
 def _suitable(p: dict, title: str) -> str:
     """작은 사진을 내려받아 AI가 눈으로 확인. 문제가 없으면 빈 문자열, 있으면 이유를 돌려줌"""
     r = requests.get(p["check"], headers=UA, timeout=20)
@@ -92,7 +96,7 @@ def _suitable(p: dict, title: str) -> str:
     ans = _ask([types.Part.from_bytes(data=r.content, mime_type=kind),
                 f"블로그 글 '{title}'의 분위기용 자료사진 후보입니다. 글의 내용을 직접 보여줄 필요는 없고 소재만 통하면 됩니다. 쓸 수 있으면 YES, 아니면 NO와 이유를 짧게 쓰세요. "
                 "NO인 경우: 소재가 전혀 다름, 얼굴이 크고 뚜렷한 사람, 특정 회사 로고나 선수·팀 이름이 크게 보임, 워터마크, 심하게 흐림, 불쾌한 장면"])
-    return "" if ans.upper().startswith("YES") else (ans[:80] or "AI 응답 없음")
+    return "" if _is_yes(ans) else (ans[:80] or "AI 응답 없음")
 
 def _dedup_keys(p: dict) -> set:
     """같은 사진(같은 URL·파일명·제목·미리보기)을 두 번 고르지 않기 위한 키"""

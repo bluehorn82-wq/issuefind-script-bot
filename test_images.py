@@ -101,6 +101,16 @@ class TestFindImages(unittest.TestCase):
             self.assertEqual(img.image_html("제목"), img.image_html_list("제목", count=1)[0])
 
 
+class TestYesParsing(unittest.TestCase):
+    def test_markdown_bold_yes_is_accepted(self):
+        self.assertTrue(img._is_yes("YES"))
+        self.assertTrue(img._is_yes("**YES**"))
+        self.assertTrue(img._is_yes(" yes, suitable"))
+        self.assertFalse(img._is_yes("NO"))
+        self.assertFalse(img._is_yes("**NO**"))
+        self.assertFalse(img._is_yes(""))
+
+
 class TestFigureHtml(unittest.TestCase):
     def test_korean_caption_and_license(self):
         html = img._figure_html(photo("a"), "제목", "ko")
