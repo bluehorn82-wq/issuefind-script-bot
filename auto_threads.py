@@ -7,12 +7,21 @@ FIXED_TEXT 앞머리 태그로 다른 모드도 실행한다(블로그 홍보 �
 - `[잡글]`: AI가 반말 구어체 잡글을 새로 써서 게시
 - `[답글:<댓글ID>] <문구>`: 내 글 댓글에 답글 게시
 - `[소통]`: 최근 7일 내 글의 미답변 댓글에 AI 답글 초안을 만들어 텔레그램으로만 보냄(게시 안 함)
-영문 블로그 글(English 라벨 또는 제목에 한글 없음)은 영문 홍보 문구와 영문 X 복사용을 만든다."""
-import html, json, os, re, time
+영문 블로그 글(English 라벨 또는 제목에 한글 없음)은 영문 홍보 문구와 영문 X 복사용을 만든다.
+블로그 홍보 글을 게시하면 텔레그램으로 인스타 복사용 패키지(대표 이미지 1통 + 캡션·해시태그 1통)도 보낸다.
+  - 이미지는 글 본문 첫 <img> 또는 Blogger media$thumbnail을 그대로 내려받아 sendPhoto로 보낸다(외부 패키지 없이).
+  - Pillow가 있으면 4:5(1080×1350) 가운데 크롭, 없으면(워크플로 기본) 원본 이미지를 그대로 보낸다.
+  - [잡글]·[답글:]·[소통] 모드에서는 보내지 않는다."""
+import html, io, json, mimetypes, os, re, time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup
-from auto_blog import ask_gemini, send_telegram
+from auto_blog import ask_gemini, send_telegram, TG_TOKEN as TG_BOT_TOKEN, TG_CHAT_ID
+try:  # 워크플로 pip 설치 목록에는 Pillow가 없다. 있으면 4:5 크롭, 없으면 원본 그대로 보낸다
+    from PIL import Image as _PILImage
+except Exception:  # pragma: no cover - 설치 여부에 따라 갈림
+    _PILImage = None
 from auto_economy_blog import unknown_numbers
 from review import Rejected, check
 
@@ -37,6 +46,18 @@ ENGAGE_DAYS = 7
 ENGAGE_MAX = 8  # 텔레그램 다이제스트에 담을 댓글 최대 개수
 EN_MIN_LEN, EN_MAX_LEN = 120, 280
 EN_TAG_LEN = 15  # 영문 해시태그 한 개의 최대 글자 수
+# --- 인스타그램 복사용: 추가 API 호출 없이 순수 파이썬으로 만든다 (비용 0원) ---
+IG_LINK_NOTE = "전체 글은 프로필 링크에서 볼 수 있어요"
+IG_LINK_NOTE_EN = "Full guide via link in bio"
+IG_TAG_MIN, IG_TAG_MAX = 5, 8   # 인스타 캡션 해시태그 개수
+IG_TAG_LEN_KO, IG_TAG_LEN_EN = 12, 18
+IG_CAPTION_MAX = 2200            # 인스타 캡션 최대 글자 수
+IG_SIZE = (1080, 1350)           # 4:5 세로 이미지
+IG_MAX_BYTES = 10 * 1024 * 1024  # 텔레그램 sendPhoto 업로드 한도
+IG_UA = "issuefind-blog-bot/1.0 (hotissuefind.blogspot.com image fetch for Threads/Instagram copy)"
+_IG_KO_FALLBACK = ("핫이슈파인드", "정보", "꿀팁", "알아두면좋은", "생활팁", "이슈정리", "트렌드", "공감")
+_IG_EN_FALLBACK = ("HotIssueFind", "Korea", "Guide", "Tips", "Info", "Trending", "MustKnow", "Daily", "Lifestyle")
+_BLOGGER_IMAGE_HOSTS = ("blogspot.com", "googleusercontent.com", "ggpht.com", "blogger.com")
 CASUAL_BANNED = ("광고", "홍보", "협찬", "쿠폰", "할인", "구매", "판매", "링크", "뉴스", "정치", "대통령", "국회", "정당",
                  "선거", "주식", "투자", "코인", "비트코인", "매수", "매도", "펀드", "대출", "금리", "환율", "코스피",
                  "코스닥", "부동산", "청약", "로또")
@@ -89,7 +110,8 @@ def blog_posts() -> list:
         if url and datetime.fromisoformat(e["published"]["$t"]) >= since:
             text = BeautifulSoup(e.get("content", {}).get("$t", ""), "html.parser").get_text("\n", strip=True)
             out.append({"title": html.unescape(e["title"]["$t"]), "url": url, "text": text[:4000],
-                        "labels": [c.get("term", "") for c in e.get("category", [])], "published": e["published"]["$t"]})
+                        "labels": [c.get("term", "") for c in e.get("category", [])], "published": e["published"]["$t"],
+                        "image": extract_image_url(e)})
     return out
 
 def is_english(post: dict) -> bool:
@@ -182,7 +204,7 @@ def _x_truncate(s: str, budget: int, suffix: str = "…") -> str:
         pos = marks[i].end()
     return "".join(out).rstrip() + suffix
 
-def _tag_tokens(s: str) -> list:
+def _tag_tokens(s: str, max_len: int = X_TAG_LEN) -> list:
     """해시태그 후보 단어: 한글/영문 2자 이상, 숫자·불용어·조사·동사형 제외"""
     out = []
     for raw in re.split(r"[\s,.;:!?\"'“”‘’()\[\]{}<>·…/|~`^_+*=—-]+", s or ""):
@@ -196,22 +218,25 @@ def _tag_tokens(s: str) -> list:
             continue
         if tok.endswith("면") and tok not in _TAG_NOUN_FACE:
             continue
+        if len(tok) >= 3 and re.search(r"(할|될|스러운|로운)$", tok):  # 관형사형 '주유할' 같은 토큰 제외
+            continue
         for p in _PARTICLES:
             if len(tok) - len(p) >= 2 and tok.endswith(p):
                 tok = tok[:-len(p)]
                 break
-        if len(tok) < 2 or len(tok) > X_TAG_LEN or tok in _TAG_STOP or tok.endswith("는"):
+        if len(tok) < 2 or len(tok) > max_len or tok in _TAG_STOP or tok.endswith("는"):
             continue
         if any(c.isdigit() for c in tok):
             continue
         out.append(tok)
     return out
 
-def _make_hashtags_ko(title: str, text: str) -> list:
-    """제목 핵심어 우선, 부족하면 본문 빈도순으로 해시태그 2~3개"""
+def _make_hashtags_ko(title: str, text: str, max_tags: int = X_TAG_MAX, tag_len: int = X_TAG_LEN,
+                      min_tags: int = 0) -> list:
+    """제목 핵심어 우선, 부족하면 본문 빈도순으로 해시태그. min_tags가 있으면 일반 태그로 채운다"""
     tags = []
     def add(tag: str):
-        if not tag or len(tag) < 2 or len(tag) > X_TAG_LEN or len(tags) >= X_TAG_MAX:
+        if not tag or len(tag) < 2 or len(tag) > tag_len or len(tags) >= max_tags:
             return
         low = tag.lower()
         for e in tags:
@@ -219,27 +244,31 @@ def _make_hashtags_ko(title: str, text: str) -> list:
             if low == el or low in el or el in low:
                 return
         tags.append(tag)
-    tt = _tag_tokens(title or "")
+    tt = _tag_tokens(title or "", tag_len)
     i = 0
-    while i < len(tt) and len(tags) < X_TAG_MAX:
+    while i < len(tt) and len(tags) < max_tags:
         tok = tt[i]
         nxt = tt[i + 1] if i + 1 < len(tt) else ""
         if (re.fullmatch(r"[A-Za-z]{2,5}", tok) and tok.isupper()
-                and re.fullmatch(r"[가-힣]{2,}", nxt) and len(tok) + len(nxt) <= X_TAG_LEN):
+                and re.fullmatch(r"[가-힣]{2,}", nxt) and len(tok) + len(nxt) <= tag_len):
             add(tok + nxt)  # KBS + 연예대상 -> #KBS연예대상
             i += 2
             continue
         add(tok)
         i += 1
     counts, first = {}, {}
-    for idx, tok in enumerate(_tag_tokens(text or "")):
+    for idx, tok in enumerate(_tag_tokens(text or "", tag_len)):
         counts[tok] = counts.get(tok, 0) + 1
         first.setdefault(tok, idx)
     for tok in sorted(counts, key=lambda t: (-counts[t], first[t])):
-        if len(tags) >= X_TAG_MAX:
+        if len(tags) >= max_tags:
             break
         add(tok)
-    return ["#" + t for t in tags[:X_TAG_MAX]]
+    for fb in _IG_KO_FALLBACK:  # 인스타처럼 개수가 모자라면 일반 태그로 채움
+        if len(tags) >= min_tags:
+            break
+        add(fb)
+    return ["#" + t for t in tags[:max_tags]]
 
 # --- 영문 해시태그: 영문 불용어 제외, 길이 15자 이하, TitleCase 2~3개 ---
 _EN_STOP = {
@@ -269,17 +298,22 @@ def _en_words(s: str) -> list:
 
 def _en_word_ok(w: str) -> bool:
     lw = w.lower()
-    return 2 <= len(lw) and lw not in _EN_STOP and not any(c.isdigit() for c in lw)
+    if not (2 <= len(lw) and lw not in _EN_STOP and not any(c.isdigit() for c in lw)):
+        return False
+    if w.islower() and len(lw) >= 5 and lw.endswith(("ed", "ly")):  # stayed, strongly 같은 활용형 제외
+        return False
+    return True
 
 def _en_title_case(w: str) -> str:
     if w.isupper() and 2 <= len(w) <= 5:
         return w  # KOSPI, AI 같은 약어는 그대로
     return w[:1].upper() + w[1:].lower()
 
-def _make_hashtags_en(title: str, text: str) -> list:
+def _make_hashtags_en(title: str, text: str, max_tags: int = X_TAG_MAX, tag_len: int = EN_TAG_LEN,
+                      min_tags: int = 0) -> list:
     tags = []
     def add(tag: str):
-        if not tag or not 2 <= len(tag) <= EN_TAG_LEN or len(tags) >= X_TAG_MAX:
+        if not tag or not 2 <= len(tag) <= tag_len or len(tags) >= max_tags:
             return
         low = tag.lower()
         for e in tags:
@@ -290,7 +324,7 @@ def _make_hashtags_en(title: str, text: str) -> list:
     title_words = [w for w in _en_words(title) if _en_word_ok(w)]
     for a, b in zip(title_words, title_words[1:]):  # 제목의 이웃 두 낱말 결합: Korea + Travel -> KoreaTravel
         combo = _en_title_case(a) + _en_title_case(b)
-        if 4 <= len(combo) <= EN_TAG_LEN:
+        if 4 <= len(combo) <= tag_len:
             add(combo)
     for w in title_words:
         add(_en_title_case(w))
@@ -302,16 +336,21 @@ def _make_hashtags_en(title: str, text: str) -> list:
         counts[k] = counts.get(k, 0) + 1
         first.setdefault(k, i)
     for k in sorted(counts, key=lambda t: (-counts[t], first[t])):
-        if len(tags) >= X_TAG_MAX:
+        if len(tags) >= max_tags:
             break
         add(k)
-    return ["#" + t for t in tags[:X_TAG_MAX]]
+    for fb in _IG_EN_FALLBACK:  # 인스타처럼 개수가 모자라면 일반 태그로 채움
+        if len(tags) >= min_tags:
+            break
+        add(fb)
+    return ["#" + t for t in tags[:max_tags]]
 
-def _make_hashtags(title: str, text: str, lang: str = "ko") -> list:
-    """해시태그 2~3개. lang='en'이면 영문 불용어·TitleCase 규칙으로 만든다"""
+def _make_hashtags(title: str, text: str, lang: str = "ko", max_tags: int = X_TAG_MAX,
+                   tag_len: int = None, min_tags: int = 0) -> list:
+    """해시태그 2~3개(X 기본). lang='en'이면 영문 불용어·TitleCase 규칙으로 만든다"""
     if lang == "en":
-        return _make_hashtags_en(title, text)
-    return _make_hashtags_ko(title, text)
+        return _make_hashtags_en(title, text, max_tags, tag_len or EN_TAG_LEN, min_tags)
+    return _make_hashtags_ko(title, text, max_tags, tag_len or X_TAG_LEN, min_tags)
 
 def _x_assemble(body: str, url: str, tags_line: str) -> str:
     """본문 + 빈 줄 + URL + 줄바꿈 + 해시태그"""
@@ -363,6 +402,155 @@ def x_copy_for(post: dict, text: str, lang: str = "ko") -> str:
     except Exception as e:
         print(f"[X 복사용 생성 실패] {e}", flush=True)
         return ""
+
+def _ig_hashtags(title: str, text: str, lang: str = "ko") -> list:
+    """인스타 캡션용 해시태그 5~8개 (국문/영문)"""
+    tag_len = IG_TAG_LEN_EN if lang == "en" else IG_TAG_LEN_KO
+    return _make_hashtags(title or "", text or "", lang, max_tags=IG_TAG_MAX, tag_len=tag_len, min_tags=IG_TAG_MIN)
+
+def build_ig_copy(text: str, url: str, title: str = "", lang: str = "ko") -> str:
+    """스레드 본문을 인스타그램 캡션으로 바꾼다.
+    본문(훅 유지·줄바꿈 정리) + 빈 줄 + 링크 안내 + 빈 줄 + 해시태그 5~8개.
+    인스타 캡션은 본문 URL이 클릭되지 않으므로 url은 넣지 않고 프로필 링크 안내로 대신한다."""
+    body = "\n".join(l for l in (re.sub(r"\s+", " ", x).strip() for x in str(text or "").splitlines()) if l)
+    note = IG_LINK_NOTE_EN if lang == "en" else IG_LINK_NOTE
+    tags = " ".join(_ig_hashtags(title or "", text or "", lang))
+    tail = "\n\n".join(p for p in (note, tags) if p)
+    if not body and not tail:
+        return ""
+    if body and tail and len(body) + 2 + len(tail) > IG_CAPTION_MAX:
+        body = body[: IG_CAPTION_MAX - len(tail) - 3].rstrip() + "…"
+    return "\n\n".join(p for p in (body, tail) if p)
+
+def ig_copy_for(post: dict, text: str, lang: str = "ko") -> str:
+    """인스타 복사용 캡션. 오류가 나도 스레드 게시 흐름을 막지 않는다"""
+    try:
+        return build_ig_copy(text, post.get("url", ""), post.get("title", ""), lang)
+    except Exception as e:
+        print(f"[인스타 캡션 생성 실패] {e}", flush=True)
+        return ""
+
+def _upgrade_blogger_image(url: str, size: int = 1600) -> str:
+    """Blogger 썸네일 주소의 크기 토큰(s72-c, w72-h72-p-k-no-nu 등)을 키워 원본에 가깝게"""
+    u = str(url or "").strip()
+    if not u.lower().startswith(("http://", "https://")):
+        return ""
+    host = urlparse(u).netloc.lower()
+    if not any(h in host for h in _BLOGGER_IMAGE_HOSTS):
+        return u
+    new = re.sub(r"/(?:s\d+|w\d+(?:-h\d+)?)(?:-[a-z]+)*/", f"/s{size}/", u, count=1)
+    if new != u:
+        return new
+    return re.sub(r"=(?:s\d+|w\d+(?:-h\d+)?)(?:-[a-z]+)*$", f"=s{size}", u)
+
+def extract_image_url(entry: dict) -> str:
+    """Blogger 피드 항목에서 대표 이미지 URL 1개. 본문 첫 <img> 우선, 없으면 media$thumbnail"""
+    entry = entry or {}
+    content_html = (entry.get("content") or {}).get("$t", "") or (entry.get("summary") or {}).get("$t", "")
+    if content_html:
+        soup = BeautifulSoup(content_html, "html.parser")
+        for tag in soup.find_all("img"):
+            src = html.unescape(str(tag.get("src") or tag.get("data-src") or "").strip())
+            if src.lower().startswith(("http://", "https://")):
+                return _upgrade_blogger_image(src)
+    thumb = html.unescape(str((entry.get("media$thumbnail") or {}).get("url") or "").strip())
+    return _upgrade_blogger_image(thumb) if thumb else ""
+
+def download_image(url: str) -> tuple:
+    """대표 이미지를 그대로 내려받아 (bytes, mime). 실패하면 RuntimeError"""
+    u = str(url or "").strip()
+    if not u.lower().startswith(("http://", "https://")):
+        raise RuntimeError("이미지 URL이 없습니다.")
+    r = requests.get(u, headers={"User-Agent": IG_UA}, timeout=30)
+    r.raise_for_status()
+    mime = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if not mime.startswith("image/"):
+        mime = mimetypes.guess_type(urlparse(u).path)[0] or "image/jpeg"
+        if not mime.startswith("image/"):
+            mime = "image/jpeg"
+    data = r.content or b""
+    if not data:
+        raise RuntimeError("빈 이미지입니다.")
+    if len(data) > IG_MAX_BYTES:
+        raise RuntimeError(f"이미지가 너무 큽니다({len(data) // 1024 // 1024}MB > 10MB)")
+    return data, mime
+
+def prepare_ig_image(data: bytes, mime: str = "image/jpeg") -> tuple:
+    """Pillow가 있으면 4:5(1080×1350) 가운데 크롭 JPEG, 없으면 원본 그대로.
+    반환: (bytes, mime, 설명). 변환 실패도 원본으로 넘어간다"""
+    if _PILImage is not None:
+        try:
+            im = _PILImage.open(io.BytesIO(data))
+            im = im.convert("RGB")
+            w, h = im.size
+            target = IG_SIZE[0] / IG_SIZE[1]
+            if w / h > target:    # 가로가 길면 좌우를 자른다
+                nw = max(1, int(round(h * target)))
+                left = (w - nw) // 2
+                im = im.crop((left, 0, left + nw, h))
+            elif w / h < target:  # 세로가 길면 위아래를 자른다
+                nh = max(1, int(round(w / target)))
+                top = (h - nh) // 2
+                im = im.crop((0, top, w, top + nh))
+            resample = getattr(getattr(_PILImage, "Resampling", _PILImage), "LANCZOS", 1)
+            im = im.resize(IG_SIZE, resample)
+            out = io.BytesIO()
+            im.save(out, "JPEG", quality=90)
+            return out.getvalue(), "image/jpeg", "4:5 1080×1350"
+        except Exception as e:
+            print(f"[인스타 이미지 변환 실패 - 원본 그대로 전송] {type(e).__name__}: {str(e)[:100]}", flush=True)
+    return data, (mime or "image/jpeg"), "원본 그대로"
+
+def send_telegram_photo(photo: bytes, caption: str = "", filename: str = "instagram.jpg",
+                        mime: str = "image/jpeg") -> bool:
+    """텔레그램 sendPhoto로 이미지 1통 전송. 실패해도 예외를 올리지 않는다"""
+    if not TG_BOT_TOKEN or not TG_CHAT_ID or not photo:
+        return False
+    try:
+        host = "api" + ".telegram.org"
+        url = f"https://{host}/bot{TG_BOT_TOKEN}/sendPhoto"
+        r = requests.post(url, data={"chat_id": TG_CHAT_ID, "caption": str(caption or "")[:1024]},
+                          files={"photo": (filename, photo, mime)}, timeout=30)
+        if r.status_code != 200:
+            print(f"[인스타 이미지 전송 실패] 텔레그램 {r.status_code}: {str(r.text)[:150]}", flush=True)
+            return False
+        return True
+    except Exception as e:
+        print(f"[인스타 이미지 전송 실패] {type(e).__name__}: {str(e)[:150]}", flush=True)
+        return False
+
+def send_ig_package(post: dict, caption: str, lang: str = "ko") -> dict:
+    """인스타 복사용: 이미지 1통(sendPhoto) + 캡션 텍스트 1통(sendMessage).
+    실패해도 스레드 게시 흐름을 막지 않는다"""
+    out = {"photo": False, "caption": False, "note": ""}
+    url = str(post.get("image") or "").strip()
+    if url:
+        try:
+            data, mime = download_image(url)
+            data, mime, note = prepare_ig_image(data, mime)
+            ext = {"image/png": "png", "image/webp": "webp"}.get(mime, "jpg")
+            label = f"📸 인스타 복사용 이미지 ({note}) — 저장해서 업로드하세요"
+            out["photo"] = send_telegram_photo(data, label, f"instagram.{ext}", mime)
+            out["note"] = note
+            if out["photo"]:
+                print(f"[인스타 복사용 이미지 전송] {note} ({len(data) // 1024}KB)", flush=True)
+            else:
+                print(f"[인스타 복사용 이미지 전송 실패] {url}", flush=True)
+        except Exception as e:
+            print(f"[인스타 이미지 준비 실패] {type(e).__name__}: {str(e)[:150]}", flush=True)
+    else:
+        print("[인스타 이미지 없음] 글 본문에 대표 이미지가 없습니다", flush=True)
+    if not out["photo"]:
+        try:  # 이미지를 못 보냈을 때만 짧게 알림 (캡션 메시지 자체는 순수하게 유지)
+            send_telegram("⚠️ [인스타 복사용] 대표 이미지를 보내지 못했습니다. 아래 캡션만 복사해 쓰세요.")
+        except Exception:
+            pass
+    try:
+        send_telegram(caption)
+        out["caption"] = True
+    except Exception as e:
+        print(f"[인스타 캡션 전송 실패] {e}", flush=True)
+    return out
 
 def already_posted() -> set:
     """이미 올린 블로그 URL(정규화 키) 모음.
@@ -836,7 +1024,13 @@ def publish(post: dict, text: str, lang: str = "ko") -> dict:
             reply_err = str(e)[:200]
             print(f"[링크 답글 실패 {attempt}차] {reply_err}", flush=True)
     x_copy = x_copy_for(post, text, lang)
-    next_note = "\n📋 [X 복사용] 문구는 바로 다음 메시지 — 길게 눌러 복사해 X에 붙여넣기" if x_copy else ""
+    ig_copy = ig_copy_for(post, text, lang)
+    notes = []
+    if x_copy:
+        notes.append("📋 [X 복사용] 문구는 바로 다음 메시지 — 길게 눌러 복사해 X에 붙여넣기")
+    if ig_copy:
+        notes.append("📸 [인스타 복사용] 이어서 이미지 1통 + 캡션 1통 — 이미지 저장 후 캡션 붙여넣기")
+    next_note = ("\n" + "\n".join(notes)) if notes else ""
     if reply_err:
         send_telegram(f"🧵 [스레드 글 게시 완료] 본문은 올라갔지만 링크 답글은 실패했습니다.\n{text}\n🔗 {link}\n"
                       f"⚠️ [링크 답글 실패] 아래 링크를 직접 답글로 달아 주세요.\n{post['url']}\n(원인: {reply_err}){next_note}")
@@ -847,6 +1041,11 @@ def publish(post: dict, text: str, lang: str = "ko") -> dict:
             send_telegram(x_copy)
         except Exception as e:
             print(f"[X 복사용 알림 실패] {e}", flush=True)
+    if ig_copy:
+        try:  # 인스타 복사용: 이미지 1통 + 캡션 1통 (실패해도 게시 흐름은 계속)
+            send_ig_package(post, ig_copy, lang)
+        except Exception as e:
+            print(f"[인스타 복사용 전송 실패] {e}", flush=True)
     return {"id": post_id, "link": link, "reply_id": reply_id, "reply_error": reply_err}
 
 def main():
@@ -877,8 +1076,14 @@ def main():
         text = write_en(post) if lang == "en" else write(post)
     if DRY_RUN:
         x_copy = x_copy_for(post, text, lang)
+        ig_copy = ig_copy_for(post, text, lang)
+        ig_tags = len(_ig_hashtags(post.get("title", ""), text, lang))
+        pil_note = "Pillow 있음 → 4:5(1080×1350) 크롭" if _PILImage is not None else "Pillow 없음 → 원본 이미지 그대로"
         print(f"===== 시험 실행 (올리지 않음) =====\n[본문]\n{text}\n[첫 답글]\n{link_reply(post['url'], lang)}\n"
-              f"[X 복사용 (가중치 {x_weight(x_copy)}/{X_LIMIT})]\n{x_copy}\n===== 끝 =====", flush=True)
+              f"[X 복사용 (가중치 {x_weight(x_copy)}/{X_LIMIT})]\n{x_copy}\n"
+              f"[인스타 복사용 캡션 (해시태그 {ig_tags}개, {len(ig_copy)}자)]\n{ig_copy}\n"
+              f"[인스타 대표 이미지] {post.get('image') or '없음(대표 이미지를 찾지 못함)'}\n"
+              f"[이미지 처리] {pil_note}\n===== 끝 =====", flush=True)
         return
     res = publish(post, text, lang)
     print(f"[게시 완료] 글 {res['id']} 답글 {res['reply_id'] or '실패'}", flush=True)
